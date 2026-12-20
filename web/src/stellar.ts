@@ -1,5 +1,5 @@
 import {
-  Address, BASE_FEE, Contract, contract, nativeToScVal, rpc, StrKey, TransactionBuilder,
+  Address, BASE_FEE, Contract, contract, nativeToScVal, rpc, scValToNative, StrKey, TransactionBuilder, xdr,
 } from "@stellar/stellar-sdk";
 import * as freighter from "@stellar/freighter-api";
 import { CONTRACT_ID, NETWORK_PASSPHRASE, RPC_URL, TOKEN_ID } from "./config";
@@ -21,7 +21,58 @@ export interface Invoice {
   due_date: bigint;
   created_at: bigint;
   status: Status;
+  client: Party;
 }
+
+// Fiscal data as a CFDI 4.0 needs it (emisor or receptor).
+export interface Party {
+  name: string;
+  rfc: string;
+  regime: string; // SAT catalog code, e.g. "601"
+  zip: string; // fiscal address postal code
+}
+export type Profile = Party;
+
+export type PayMethod = "Direct" | "Deposit";
+
+export interface Payment {
+  invoice: bigint;
+  amount: bigint;
+  at: bigint;
+  method: PayMethod;
+  txHash?: string;
+}
+
+// RFC: 3 (company) or 4 (person) letters, 6 digits, 3 alphanumerics.
+export const RFC_RE = /^[A-ZÑ&]{3,4}\d{6}[A-Z\d]{3}$/;
+export const RFC_PUBLIC = "XAXX010101000";
+export const RFC_FOREIGN = "XEXX010101000";
+export const ZIP_RE = /^\d{5}$/;
+
+// SAT tax regimes (c_RegimenFiscal) most small businesses use.
+export const REGIMES: [string, string][] = [
+  ["601", "General de Ley Personas Morales"],
+  ["603", "Personas Morales con Fines no Lucrativos"],
+  ["605", "Sueldos y Salarios e Ingresos Asimilados a Salarios"],
+  ["606", "Arrendamiento"],
+  ["612", "Personas Físicas con Actividades Empresariales y Profesionales"],
+  ["616", "Sin obligaciones fiscales"],
+  ["621", "Incorporación Fiscal"],
+  ["625", "Actividades Empresariales con ingresos a través de Plataformas Tecnológicas"],
+  ["626", "Régimen Simplificado de Confianza"],
+];
+export const regimeName = (code: string) => REGIMES.find(([c]) => c === code)?.[1] ?? code;
+
+export const validParty = (p: Party) =>
+  p.name.trim().length > 0 && RFC_RE.test(p.rfc) && /^\d{3}$/.test(p.regime) && ZIP_RE.test(p.zip);
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const partyOf = (v: any): Party => ({
+  name: String(v?.name ?? ""),
+  rfc: String(v?.rfc ?? ""),
+  regime: String(v?.regime ?? ""),
+  zip: String(v?.zip ?? ""),
+});
 
 // ---------- Wallet (Freighter) ----------
 export let wallet: string | null = null;
@@ -93,7 +144,77 @@ export async function getInvoice(id: bigint | number): Promise<Invoice> {
     due_date: BigInt(v.due_date),
     created_at: BigInt(v.created_at),
     status: statusOf(v.status),
+    client: partyOf(v.client),
   };
+}
+
+const profiles = new Map<string, Profile | null>();
+
+export async function getProfile(merchant: string, fresh = false): Promise<Profile | null> {
+  if (!fresh && profiles.has(merchant)) return profiles.get(merchant)!;
+  const c = await readClient();
+  const v = (await c.get_profile({ merchant })).result;
+  const p = v ? partyOf(v) : null;
+  profiles.set(merchant, p);
+  return p;
+}
+
+export async function setProfile(profile: Party): Promise<void> {
+  await send("set_profile", { merchant: wallet, profile });
+  profiles.set(wallet!, profile);
+}
+
+export async function getPayments(id: bigint): Promise<Payment[]> {
+  const c = await readClient();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const list: any[] = (await c.get_payments({ invoice_id: id })).result ?? [];
+  return list.map((p) => ({
+    invoice: id,
+    amount: BigInt(p.amount),
+    at: BigInt(p.at),
+    method: (typeof p.method === "string" ? p.method : p.method?.tag) as PayMethod,
+  }));
+}
+
+// Finds the transaction of each payment from the contract's InvoicePaid events
+// (best effort: the RPC keeps about a week of events). Payments of an invoice
+// and its InvoicePaid events are in the same order.
+export async function attachTxHashes(payments: Payment[], sinceSecs: number): Promise<void> {
+  if (!payments.length) return;
+  const server = new rpc.Server(RPC_URL);
+  const latest = (await server.getLatestLedger()).sequence;
+  const back = Math.ceil((Date.now() / 1000 - sinceSecs) / 5) + 200;
+  const window = 5_000;
+  const topics = [[xdr.ScVal.scvSymbol("invoice_paid").toXDR("base64"), "*"]];
+  const filters: rpc.Api.EventFilter[] = [{ type: "contract", contractIds: [CONTRACT_ID], topics }];
+  const hashes = new Map<string, string[]>();
+  const keep = (events: rpc.Api.EventResponse[]) => {
+    for (const ev of events) {
+      const id = String(scValToNative(ev.topic[1]));
+      if (!hashes.has(id)) hashes.set(id, []);
+      hashes.get(id)!.push(ev.txHash);
+    }
+  };
+  // Windows older than the RPC's history fail; skip them and keep going.
+  for (let start = Math.max(1, latest - Math.min(back, 120_000)); start <= latest; start += window) {
+    try {
+      let res = await server.getEvents({ startLedger: start, endLedger: Math.min(start + window, latest + 1), filters, limit: 100 });
+      keep(res.events);
+      while (res.events.length === 100) {
+        res = await server.getEvents({ cursor: res.cursor, filters, limit: 100 });
+        keep(res.events);
+      }
+    } catch (e) {
+      console.warn("tx lookup", start, e);
+    }
+  }
+  const seen = new Map<string, number>();
+  for (const p of payments) {
+    const id = p.invoice.toString();
+    const n = seen.get(id) ?? 0;
+    seen.set(id, n + 1);
+    p.txHash = hashes.get(id)?.[n];
+  }
 }
 
 export async function listInvoices(max = 60): Promise<Invoice[]> {
@@ -115,8 +236,8 @@ async function send(method: string, args: Record<string, unknown>): Promise<unkn
   return unwrap(res.result);
 }
 
-export const createInvoice = (amount: bigint, reference: string, dueDate: bigint) =>
-  send("create_invoice", { merchant: wallet, amount, reference, due_date: dueDate });
+export const createInvoice = (amount: bigint, reference: string, dueDate: bigint, client: Party) =>
+  send("create_invoice", { merchant: wallet, amount, reference, due_date: dueDate, client });
 export const payInvoice = (id: bigint, amount: bigint) =>
   send("pay", { payer: wallet, invoice_id: id, amount });
 export const cancelInvoice = (id: bigint) => send("cancel", { invoice_id: id });

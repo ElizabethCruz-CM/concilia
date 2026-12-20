@@ -10,7 +10,8 @@
   },
   "dependencies": {
     "@stellar/freighter-api": "6.0.2",
-    "@stellar/stellar-sdk": "17.5.0"
+    "@stellar/stellar-sdk": "17.5.0",
+    "write-excel-file": "^4.1.21"
   },
   "devDependencies": {
     "@types/node": "^22.20.8",

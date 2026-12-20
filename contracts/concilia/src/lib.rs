@@ -17,7 +17,7 @@
 
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, token, Address, BytesN,
-    Env, String,
+    ContractExecutable, Env, String, Vec,
 };
 
 const DAY_IN_LEDGERS: u32 = 17_280;
@@ -45,6 +45,38 @@ pub struct Invoice {
     pub due_date: u64,
     pub created_at: u64,
     pub status: Status,
+    /// Client (CFDI receptor).
+    pub client: Party,
+}
+
+/// Fiscal data of a business or client, as a CFDI 4.0 needs it: name, RFC,
+/// tax regime (SAT catalog code, e.g. "601") and fiscal address postal code.
+/// Generic RFCs: XAXX010101000 (public in general) and XEXX010101000 (foreign).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Party {
+    pub name: String,
+    pub rfc: String,
+    pub regime: String,
+    pub zip: String,
+}
+
+#[contracttype]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PayMethod {
+    /// The client paid through `pay`.
+    Direct,
+    /// Money arrived at the invoice's W... address and was reconciled.
+    Deposit,
+}
+
+/// One payment applied to an invoice, kept for the reconciliation report.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Payment {
+    pub amount: i128,
+    pub at: u64,
+    pub method: PayMethod,
 }
 
 #[contracttype]
@@ -55,6 +87,8 @@ pub enum DataKey {
     NextId,
     Invoice(u64),
     Reconciled(BytesN<32>),
+    Profile(Address),
+    Payments(u64),
 }
 
 #[contracterror]
@@ -68,6 +102,9 @@ pub enum Error {
     NotEnoughUnreconciledFunds = 5,
     AlreadyHasPayments = 6,
     AlreadyReconciled = 7,
+    InvalidProfile = 8,
+    ProfileRequired = 9,
+    InvalidClient = 10,
 }
 
 #[contractevent]
@@ -118,18 +155,47 @@ impl Concilia {
         env.storage().instance().set(&DataKey::NextId, &1u64);
     }
 
-    /// The merchant creates an invoice. Returns its id, which is also the mux
-    /// id of its deposit address.
+    /// The merchant registers or updates its fiscal data (CFDI emisor).
+    pub fn set_profile(env: Env, merchant: Address, profile: Party) -> Result<(), Error> {
+        merchant.require_auth();
+        if !valid_party(&profile) {
+            return Err(Error::InvalidProfile);
+        }
+        let key = DataKey::Profile(merchant);
+        env.storage().persistent().set(&key, &profile);
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, TTL_THRESHOLD, TTL_BUMP);
+        Ok(())
+    }
+
+    pub fn get_profile(env: Env, merchant: Address) -> Option<Party> {
+        env.storage().persistent().get(&DataKey::Profile(merchant))
+    }
+
+    /// The merchant creates an invoice for a client. Returns its id, which is
+    /// also the mux id of its deposit address. The merchant needs a profile.
     pub fn create_invoice(
         env: Env,
         merchant: Address,
         amount: i128,
         reference: String,
         due_date: u64,
+        client: Party,
     ) -> Result<u64, Error> {
         merchant.require_auth();
         if amount <= 0 {
             return Err(Error::InvalidAmount);
+        }
+        if !env
+            .storage()
+            .persistent()
+            .has(&DataKey::Profile(merchant.clone()))
+        {
+            return Err(Error::ProfileRequired);
+        }
+        if !valid_party(&client) {
+            return Err(Error::InvalidClient);
         }
         bump_instance(&env);
 
@@ -145,6 +211,7 @@ impl Concilia {
             due_date,
             created_at: env.ledger().timestamp(),
             status: Status::Pending,
+            client,
         };
         save(&env, &invoice);
 
@@ -172,7 +239,7 @@ impl Concilia {
         }
 
         token_client(&env).transfer(&payer, &invoice.merchant, &amount);
-        apply_payment(&env, &mut invoice, amount);
+        apply_payment(&env, &mut invoice, amount, PayMethod::Direct);
         Ok(())
     }
 
@@ -216,7 +283,7 @@ impl Concilia {
             amount,
         }
         .publish(&env);
-        apply_payment(&env, &mut invoice, amount);
+        apply_payment(&env, &mut invoice, amount, PayMethod::Deposit);
         Ok(())
     }
 
@@ -245,6 +312,21 @@ impl Concilia {
 
     pub fn get_invoice(env: Env, invoice_id: u64) -> Result<Invoice, Error> {
         load(&env, invoice_id)
+    }
+
+    /// Every payment applied to an invoice, oldest first.
+    pub fn get_payments(env: Env, invoice_id: u64) -> Vec<Payment> {
+        env.storage()
+            .persistent()
+            .get(&DataKey::Payments(invoice_id))
+            .unwrap_or(Vec::new(&env))
+    }
+
+    /// The admin installs new contract code; invoices and profiles are kept.
+    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
+        admin(&env).require_auth();
+        env.deployer()
+            .update_current_contract(ContractExecutable::Wasm(new_wasm_hash));
     }
 
     /// Number of invoices created so far (ids go from 1 to this number).
@@ -278,7 +360,56 @@ fn is_closed(invoice: &Invoice) -> bool {
     )
 }
 
-fn apply_payment(env: &Env, invoice: &mut Invoice, amount: i128) {
+// RFC: 3 (company) or 4 (person) letters, 6 digits (date), 3 alphanumerics.
+fn valid_rfc(rfc: &String) -> bool {
+    let len = rfc.len() as usize;
+    if len != 12 && len != 13 {
+        return false;
+    }
+    let mut buf = [0u8; 13];
+    rfc.copy_into_slice(&mut buf[..len]);
+    let letters = len - 9;
+    let is_letter = |c: u8| c.is_ascii_uppercase() || c == b'&';
+    buf[..letters].iter().all(|&c| is_letter(c))
+        && buf[letters..letters + 6].iter().all(|c| c.is_ascii_digit())
+        && buf[letters + 6..len]
+            .iter()
+            .all(|&c| c.is_ascii_uppercase() || c.is_ascii_digit())
+}
+
+fn all_digits(s: &String, len: usize) -> bool {
+    if s.len() as usize != len {
+        return false;
+    }
+    let mut buf = [0u8; 8];
+    s.copy_into_slice(&mut buf[..len]);
+    buf[..len].iter().all(|c| c.is_ascii_digit())
+}
+
+fn valid_party(p: &Party) -> bool {
+    p.name.len() > 0
+        && p.name.len() <= 120
+        && valid_rfc(&p.rfc)
+        && all_digits(&p.regime, 3)
+        && all_digits(&p.zip, 5)
+}
+
+fn apply_payment(env: &Env, invoice: &mut Invoice, amount: i128, method: PayMethod) {
+    let key = DataKey::Payments(invoice.id);
+    let mut payments: Vec<Payment> = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .unwrap_or(Vec::new(env));
+    payments.push_back(Payment {
+        amount,
+        at: env.ledger().timestamp(),
+        method,
+    });
+    env.storage().persistent().set(&key, &payments);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_BUMP);
     invoice.paid += amount;
     invoice.status = if invoice.paid < invoice.amount {
         Status::Partial

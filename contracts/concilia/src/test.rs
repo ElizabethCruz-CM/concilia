@@ -31,6 +31,10 @@ fn setup(env: &Env) -> Setup<'_> {
     let merchant = Address::generate(env);
     let customer = Address::generate(env);
     minter.mint(&customer, &10_000);
+    client.set_profile(
+        &merchant,
+        &party(env, "Abarrotes Lupita", "LUPA850101AB1", "626", "53100"),
+    );
 
     Setup {
         client,
@@ -42,13 +46,31 @@ fn setup(env: &Env) -> Setup<'_> {
     }
 }
 
+fn party(env: &Env, name: &str, rfc: &str, regime: &str, zip: &str) -> Party {
+    Party {
+        name: String::from_str(env, name),
+        rfc: String::from_str(env, rfc),
+        regime: String::from_str(env, regime),
+        zip: String::from_str(env, zip),
+    }
+}
+
+fn public(env: &Env) -> Party {
+    party(env, "Público en general", "XAXX010101000", "616", "53100")
+}
+
 fn r(env: &Env, n: u8) -> BytesN<32> {
     BytesN::from_array(env, &[n; 32])
 }
 
 fn new_invoice(env: &Env, s: &Setup, amount: i128) -> u64 {
-    s.client
-        .create_invoice(&s.merchant, &amount, &String::from_str(env, "F-001"), &0)
+    s.client.create_invoice(
+        &s.merchant,
+        &amount,
+        &String::from_str(env, "F-001"),
+        &0,
+        &public(env),
+    )
 }
 
 #[test]
@@ -208,3 +230,70 @@ fn unknown_invoice_errors() {
         Err(Ok(Error::InvoiceNotFound))
     );
 }
+
+#[test]
+fn profile_is_stored_and_validated() {
+    let env = Env::default();
+    let s = setup(&env);
+    let p = s.client.get_profile(&s.merchant).unwrap();
+    assert_eq!(p.rfc, String::from_str(&env, "LUPA850101AB1"));
+    assert_eq!(p.regime, String::from_str(&env, "626"));
+
+    for bad in [
+        party(&env, "X", "NOT-AN-RFC", "601", "53100"),
+        party(&env, "X", "LUP850101AB1", "601", "531"),
+        party(&env, "X", "LUP850101AB1", "6O1", "53100"),
+        party(&env, "", "LUP850101AB1", "601", "53100"),
+    ] {
+        let res = s.client.try_set_profile(&s.merchant, &bad);
+        assert_eq!(res, Err(Ok(Error::InvalidProfile)));
+    }
+    // A company RFC has 12 characters.
+    let company = party(&env, "Lupita SA de CV", "LUP850101AB1", "601", "53100");
+    s.client.set_profile(&s.merchant, &company);
+    assert_eq!(s.client.get_profile(&s.merchant), Some(company));
+}
+
+#[test]
+fn invoices_need_a_profile_and_a_valid_client() {
+    let env = Env::default();
+    let s = setup(&env);
+    let stranger = Address::generate(&env);
+    let f9 = String::from_str(&env, "F-9");
+    let no_profile = s
+        .client
+        .try_create_invoice(&stranger, &100, &f9, &0, &public(&env));
+    assert_eq!(no_profile, Err(Ok(Error::ProfileRequired)));
+
+    let bad = party(&env, "Cliente", "123", "616", "53100");
+    let bad_client = s
+        .client
+        .try_create_invoice(&s.merchant, &100, &f9, &0, &bad);
+    assert_eq!(bad_client, Err(Ok(Error::InvalidClient)));
+
+    let abroad = party(&env, "Client abroad", "XEXX010101000", "616", "53100");
+    let id = s.client.create_invoice(&s.merchant, &100, &f9, &0, &abroad);
+    assert_eq!(s.client.get_invoice(&id).client, abroad);
+}
+
+#[test]
+fn payments_history_records_each_method() {
+    let env = Env::default();
+    let s = setup(&env);
+    let id = new_invoice(&env, &s, 1_000);
+    s.client.pay(&s.customer, &id, &400);
+    s.token.transfer(
+        &s.customer,
+        &MuxedAddress::new(s.contract.clone(), id),
+        &600,
+    );
+    s.client.reconcile(&id, &600, &r(&env, 3));
+
+    let payments = s.client.get_payments(&id);
+    assert_eq!(payments.len(), 2);
+    assert_eq!(payments.get(0).unwrap().method, PayMethod::Direct);
+    assert_eq!(payments.get(0).unwrap().amount, 400);
+    assert_eq!(payments.get(1).unwrap().method, PayMethod::Deposit);
+    assert_eq!(s.client.get_invoice(&id).status, Status::Paid);
+}
+
