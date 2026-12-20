@@ -4,7 +4,8 @@ import { setupInteractions } from "./interactions";
 import { csvHead, lang, locale, setLang, t, type Lang } from "./i18n";
 import {
   cancelInvoice, connectWallet, createInvoice, DECIMALS, depositAddress, EXPLORER, fundWithFriendbot,
-  getInvoice, hasFreighter, type Invoice, listInvoices, payInvoice, restoreWallet, toUnits, UNIT, wallet,
+  getInvoice, hasFreighter, type Invoice, listInvoices, payInvoice, payToDepositAddress, reconcileNow,
+  restoreWallet, toUnits, UNIT, wallet,
 } from "./stellar";
 
 // ---------- Helpers ----------
@@ -332,6 +333,8 @@ function exportCsv(list: Invoice[]): void {
 // ---------- Pay page ----------
 let payInv: Invoice | null = null;
 let payErr: string | null = null;
+let reconciling = false;
+const isOpen = (i: Invoice) => i.status === "Pending" || i.status === "Partial";
 
 async function loadPay(): Promise<void> {
   try {
@@ -364,11 +367,17 @@ function renderPay(): void {
         <dt>${t("balance")}</dt><dd>${fmt(left)}</dd>
         <dt>${t("dueOn")}</dt><dd>${fmtDate(i.due_date)}</dd>
       </dl>
+      ${reconciling ? `<div class="reconciling">${t("reconciling")}</div>` : ""}
       ${open ? `
         <button class="btn primary big wide" id="payBtn">${t("payNow")}</button>
+        <div class="or"><span>${t("or")}</span></div>
         <p class="meta">${t("payOther")}</p>
         <div class="mono">${depositAddress(i.id)}</div>
-        <button class="btn ghost sm" id="copyW">${t("copyAddr")}</button>`
+        <div class="pay-row">
+          <button class="btn ghost sm" id="copyW">${t("copyAddr")}</button>
+          <button class="btn green sm" id="payW">${t("payAnyWallet")}</button>
+        </div>
+        <p class="meta auto">${t("autoNote")}</p>`
       : `<p class="done">${t("payDone")}</p>`}
       <p><a href="./">${t("back")}</a></p>
     </div>`;
@@ -381,6 +390,37 @@ function renderPay(): void {
   };
   const copyW = $("#copyW");
   if (copyW) copyW.onclick = () => void copy(depositAddress(i.id));
+  const payW = $<HTMLButtonElement>("#payW");
+  if (payW) payW.onclick = async () => {
+    if (!(await run(() => payToDepositAddress(i.id, left), t("sentToW"), payW))) return;
+    reconciling = true;
+    renderPay();
+    await reconcileNow();
+    await refreshPay();
+  };
+}
+
+// Re-read the invoice (after asking the reconciler) and celebrate when it settles.
+async function refreshPay(): Promise<void> {
+  const before = payInv;
+  try {
+    payInv = await getInvoice(BigInt(payId!));
+  } catch {
+    return;
+  }
+  const changed = !before || before.paid !== payInv.paid || before.status !== payInv.status;
+  if (changed) reconciling = false;
+  if (changed || !reconciling) renderPay();
+  if (changed && before && isOpen(before) && !isOpen(payInv)) confetti();
+}
+
+// While a pay page is open, check every few seconds for payments from any wallet.
+function watchPay(): void {
+  window.setInterval(async () => {
+    if (!payInv || !isOpen(payInv) || document.hidden) return;
+    await reconcileNow();
+    await refreshPay();
+  }, 12000);
 }
 
 // ---------- Start ----------
@@ -388,5 +428,8 @@ setLang(lang);
 paintShell();
 void restoreWallet().then(() => { paintShell(); render(); });
 void (payId ? loadPay() : load());
+if (payId) watchPay();
+// Deposits made from other wallets get reconciled when the dashboard opens.
+else void reconcileNow().then((r) => { if (r?.reconciled.length) void load(); });
 setTimeout(swimAcross, 900);
 setupInteractions();

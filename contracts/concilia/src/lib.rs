@@ -12,10 +12,12 @@
 //!   reconciler reads the `to_muxed_id` in the transfer event and calls
 //!   `reconcile`, which forwards the funds to the merchant. The contract can
 //!   only forward money it actually holds, so the operator cannot invent
-//!   payments.
+//!   payments, and each deposit carries a unique reference, so the same
+//!   deposit can never be reconciled twice.
 
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, token, Address, Env, String,
+    contract, contracterror, contractevent, contractimpl, contracttype, token, Address, BytesN,
+    Env, String,
 };
 
 const DAY_IN_LEDGERS: u32 = 17_280;
@@ -52,6 +54,7 @@ pub enum DataKey {
     Token,
     NextId,
     Invoice(u64),
+    Reconciled(BytesN<32>),
 }
 
 #[contracterror]
@@ -64,6 +67,7 @@ pub enum Error {
     Overpayment = 4,
     NotEnoughUnreconciledFunds = 5,
     AlreadyHasPayments = 6,
+    AlreadyReconciled = 7,
 }
 
 #[contractevent]
@@ -83,6 +87,15 @@ pub struct InvoicePaid {
     pub amount: i128,
     pub total_paid: i128,
     pub status: Status,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DepositReconciled {
+    #[topic]
+    pub id: u64,
+    pub payment_ref: BytesN<32>,
+    pub amount: i128,
 }
 
 #[contractevent]
@@ -163,13 +176,23 @@ impl Concilia {
         Ok(())
     }
 
-    /// The operator records a payment that arrived at the invoice's `W...`
-    /// deposit address, and forwards it to the merchant. Overpayments are kept
-    /// and flagged, since the money already arrived.
-    pub fn reconcile(env: Env, invoice_id: u64, amount: i128) -> Result<(), Error> {
+    /// The operator records a deposit that arrived at the invoice's `W...`
+    /// address and forwards it to the merchant. `payment_ref` identifies the
+    /// deposit (a hash of its transfer event), so it can only be used once.
+    /// Overpayments are kept and flagged, since the money already arrived.
+    pub fn reconcile(
+        env: Env,
+        invoice_id: u64,
+        amount: i128,
+        payment_ref: BytesN<32>,
+    ) -> Result<(), Error> {
         admin(&env).require_auth();
         if amount <= 0 {
             return Err(Error::InvalidAmount);
+        }
+        let seen = DataKey::Reconciled(payment_ref.clone());
+        if env.storage().persistent().has(&seen) {
+            return Err(Error::AlreadyReconciled);
         }
         let mut invoice = load(&env, invoice_id)?;
         if invoice.status == Status::Cancelled {
@@ -182,9 +205,26 @@ impl Concilia {
             return Err(Error::NotEnoughUnreconciledFunds);
         }
 
+        env.storage().persistent().set(&seen, &invoice_id);
+        env.storage()
+            .persistent()
+            .extend_ttl(&seen, TTL_THRESHOLD, TTL_BUMP);
         token.transfer(&here, &invoice.merchant, &amount);
+        DepositReconciled {
+            id: invoice_id,
+            payment_ref,
+            amount,
+        }
+        .publish(&env);
         apply_payment(&env, &mut invoice, amount);
         Ok(())
+    }
+
+    /// Whether a deposit reference was already reconciled.
+    pub fn is_reconciled(env: Env, payment_ref: BytesN<32>) -> bool {
+        env.storage()
+            .persistent()
+            .has(&DataKey::Reconciled(payment_ref))
     }
 
     /// The merchant cancels an invoice that has no payments yet.

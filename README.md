@@ -3,7 +3,7 @@
 **Invoices that reconcile themselves.** Stablecoin payments for Mexican small businesses on Stellar, with one muxed deposit address per invoice.
 
 🌐 **Live app:** https://concilia-kappa.vercel.app
-📜 **Contract (testnet):** [`CBBBO7ZZJ63EZ6D4SYFKVYAWNJOHSAUTYGWSCNCKIF3LB5L4X4T7E62I`](https://stellar.expert/explorer/testnet/contract/CBBBO7ZZJ63EZ6D4SYFKVYAWNJOHSAUTYGWSCNCKIF3LB5L4X4T7E62I)
+📜 **Contract (testnet):** [`CAV3X4UQAVA4HKOEIOXJGIY4KWJ57OF4OPEBQCGGWXMMULCDUKEIJ6NR`](https://stellar.expert/explorer/testnet/contract/CAV3X4UQAVA4HKOEIOXJGIY4KWJ57OF4OPEBQCGGWXMMULCDUKEIJ6NR)
 
 Built for **Stellar Hacks: Full Orbit** on Protocol 30 (soroban-sdk 30, Stellar CLI 30.1).
 

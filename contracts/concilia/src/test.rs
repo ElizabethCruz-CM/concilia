@@ -2,9 +2,9 @@
 
 use super::*;
 use soroban_sdk::{
-    testutils::Address as _,
+    testutils::{Address as _, MuxedAddress as _},
     token::{StellarAssetClient, TokenClient},
-    Address, Env, String,
+    Address, BytesN, Env, MuxedAddress, String,
 };
 
 struct Setup<'a> {
@@ -40,6 +40,10 @@ fn setup(env: &Env) -> Setup<'_> {
         merchant,
         customer,
     }
+}
+
+fn r(env: &Env, n: u8) -> BytesN<32> {
+    BytesN::from_array(env, &[n; 32])
 }
 
 fn new_invoice(env: &Env, s: &Setup, amount: i128) -> u64 {
@@ -118,11 +122,12 @@ fn reconcile_forwards_a_muxed_deposit() {
     let s = setup(&env);
     let id = new_invoice(&env, &s, 800);
 
-    // Simulates a wallet paying the invoice's W... address: funds land on the
-    // contract itself.
-    s.minter.mint(&s.contract, &800);
+    // A wallet pays the invoice's own W... address (contract muxed with the id).
+    let deposit_address = MuxedAddress::new(s.contract.clone(), id);
+    s.token.transfer(&s.customer, &deposit_address, &800);
+    assert_eq!(s.token.balance(&s.contract), 800);
 
-    s.client.reconcile(&id, &800);
+    s.client.reconcile(&id, &800, &r(&env, 1));
 
     let inv = s.client.get_invoice(&id);
     assert_eq!(inv.status, Status::Paid);
@@ -137,7 +142,7 @@ fn reconcile_flags_overpayment() {
     let id = new_invoice(&env, &s, 800);
     s.minter.mint(&s.contract, &900);
 
-    s.client.reconcile(&id, &900);
+    s.client.reconcile(&id, &900, &r(&env, 1));
 
     let inv = s.client.get_invoice(&id);
     assert_eq!(inv.status, Status::Overpaid);
@@ -150,8 +155,30 @@ fn reconcile_cannot_invent_money() {
     let s = setup(&env);
     let id = new_invoice(&env, &s, 800);
 
-    let res = s.client.try_reconcile(&id, &800);
+    let res = s.client.try_reconcile(&id, &800, &r(&env, 1));
     assert_eq!(res, Err(Ok(Error::NotEnoughUnreconciledFunds)));
+}
+
+#[test]
+fn same_deposit_cannot_be_reconciled_twice() {
+    let env = Env::default();
+    let s = setup(&env);
+    let a = new_invoice(&env, &s, 300);
+    let b = new_invoice(&env, &s, 300);
+    s.token
+        .transfer(&s.customer, &MuxedAddress::new(s.contract.clone(), a), &300);
+    // Another deposit is waiting on the contract too.
+    s.token
+        .transfer(&s.customer, &MuxedAddress::new(s.contract.clone(), b), &300);
+
+    s.client.reconcile(&a, &300, &r(&env, 7));
+    assert!(s.client.is_reconciled(&r(&env, 7)));
+    assert_eq!(
+        s.client.try_reconcile(&b, &300, &r(&env, 7)),
+        Err(Ok(Error::AlreadyReconciled))
+    );
+    s.client.reconcile(&b, &300, &r(&env, 8));
+    assert_eq!(s.client.get_invoice(&b).status, Status::Paid);
 }
 
 #[test]

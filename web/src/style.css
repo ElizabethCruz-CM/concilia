@@ -242,6 +242,17 @@ form input.room-left { padding-left: 52px; transition: padding .3s, border-color
 @keyframes look { 0%, 100% { transform: scaleX(-1) rotate(-12deg) translateX(0); } 50% { transform: scaleX(-1) rotate(-4deg) translateX(-4px); } }
 @keyframes nod { 0%, 100% { transform: scaleX(-1) rotate(-12deg); } 50% { transform: scaleX(-1) rotate(-24deg) translateY(4px); } }
 
+/* ---------- Pay from any wallet ---------- */
+.or { display: flex; align-items: center; gap: 10px; color: var(--gris); font-weight: 800; margin: 14px 0 6px; }
+.or::before, .or::after { content: ""; flex: 1; height: 2px; background: var(--linea); }
+.pay-row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 10px; }
+.meta.auto { margin-top: 10px; }
+.reconciling {
+  margin: 4px 0 14px; padding: 10px 14px; border-radius: 14px; font-weight: 800;
+  background: #f1fbe0; color: #3f6f00; animation: pulse 1.2s ease-in-out infinite;
+}
+@keyframes pulse { 50% { opacity: .55; } }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

@@ -2,7 +2,7 @@ export type Lang = "en" | "es";
 
 const en = {
   tagline: "Invoices that reconcile themselves",
-  connect: "Connect wallet",
+  connect: "Sign in with wallet",
   heroKicker: "Built on Stellar Protocol 30",
   heroTitle: "Get paid.<br><em>Stop reconciling.</em>",
   heroText:
@@ -49,7 +49,12 @@ const en = {
   payTo: "Pay to",
   balance: "Balance due",
   payNow: "Pay now",
-  payOther: "Or send from any Stellar wallet to this invoice's own address:",
+  payOther: "Send from any Stellar wallet to this invoice's own address:",
+  or: "or",
+  payAnyWallet: "Pay to this address",
+  autoNote: "Concilia detects the payment and marks the invoice by itself.",
+  reconciling: "Payment received at the invoice address. Reconciling…",
+  sentToW: "Sent to the invoice's own address ✨",
   payDone: "This invoice is settled. Thank you!",
   back: "← Dashboard",
   notFound: "Invoice not found.",
@@ -66,7 +71,7 @@ const en = {
 
 const es: typeof en = {
   tagline: "Facturas que se concilian solas",
-  connect: "Conectar wallet",
+  connect: "Iniciar sesión con wallet",
   heroKicker: "Hecho sobre Stellar Protocol 30",
   heroTitle: "Cobra.<br><em>Deja de conciliar.</em>",
   heroText:
@@ -113,7 +118,12 @@ const es: typeof en = {
   payTo: "Pagar a",
   balance: "Saldo pendiente",
   payNow: "Pagar ahora",
-  payOther: "O envía desde cualquier wallet de Stellar a la dirección propia de esta factura:",
+  payOther: "Envía desde cualquier wallet de Stellar a la dirección propia de esta factura:",
+  or: "o",
+  payAnyWallet: "Pagar a esta dirección",
+  autoNote: "Concilia detecta el pago y marca la factura solita.",
+  reconciling: "Llegó un pago a la dirección de la factura. Conciliando…",
+  sentToW: "Enviado a la dirección propia de la factura ✨",
   payDone: "Esta factura ya está liquidada. ¡Gracias!",
   back: "← Panel",
   notFound: "No se encontró la factura.",

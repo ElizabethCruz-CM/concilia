@@ -1,9 +1,11 @@
-import { contract, Networks, StrKey } from "@stellar/stellar-sdk";
+import {
+  Address, BASE_FEE, Contract, contract, nativeToScVal, rpc, StrKey, TransactionBuilder,
+} from "@stellar/stellar-sdk";
 import * as freighter from "@stellar/freighter-api";
+import { CONTRACT_ID, NETWORK_PASSPHRASE, RPC_URL, TOKEN_ID } from "./config";
 
-export const CONTRACT_ID = "CBBBO7ZZJ63EZ6D4SYFKVYAWNJOHSAUTYGWSCNCKIF3LB5L4X4T7E62I";
-export const RPC_URL = "https://soroban-testnet.stellar.org";
-export const NETWORK = Networks.TESTNET;
+export { CONTRACT_ID, RPC_URL };
+export const NETWORK = NETWORK_PASSPHRASE;
 export const UNIT = "XLM";
 export const DECIMALS = 7n;
 export const EXPLORER = `https://stellar.expert/explorer/testnet/contract/${CONTRACT_ID}`;
@@ -118,6 +120,47 @@ export const createInvoice = (amount: bigint, reference: string, dueDate: bigint
 export const payInvoice = (id: bigint, amount: bigint) =>
   send("pay", { payer: wallet, invoice_id: id, amount });
 export const cancelInvoice = (id: bigint) => send("cancel", { invoice_id: id });
+
+// Pays like any outside wallet would: a plain token transfer to the invoice's
+// own W... address. The contract is not called; the reconciler picks it up.
+export async function payToDepositAddress(id: bigint, amount: bigint): Promise<void> {
+  if (!wallet) throw new Error("no wallet");
+  const server = new rpc.Server(RPC_URL);
+  const account = await server.getAccount(wallet);
+  const op = new Contract(TOKEN_ID).call(
+    "transfer",
+    new Address(wallet).toScVal(),
+    Address.fromString(depositAddress(id)).toScVal(),
+    nativeToScVal(amount, { type: "i128" }),
+  );
+  const built = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: NETWORK })
+    .addOperation(op)
+    .setTimeout(120)
+    .build();
+  const prepared = await server.prepareTransaction(built);
+  const { signedTxXdr } = await signTransaction(prepared.toXDR());
+  const sent = await server.sendTransaction(TransactionBuilder.fromXDR(signedTxXdr, NETWORK));
+  if (sent.status === "ERROR") throw new Error("transaction rejected");
+  const done = await server.pollTransaction(sent.hash, { attempts: 30 });
+  if (done.status !== "SUCCESS") throw new Error(`transaction ${done.status}`);
+}
+
+export interface ReconcileResult {
+  reconciled: { invoice: string; amount: string }[];
+  pending: number;
+}
+
+// Asks the reconciler to process deposits that arrived at W... addresses.
+// Best effort: returns null where the reconciler is not available (local dev).
+export async function reconcileNow(): Promise<ReconcileResult | null> {
+  try {
+    const r = await fetch("/api/reconcile", { method: "POST" });
+    if (!r.ok) return null;
+    return (await r.json()) as ReconcileResult;
+  } catch {
+    return null;
+  }
+}
 
 export async function fundWithFriendbot(): Promise<void> {
   await fetch(`https://friendbot.stellar.org/?addr=${wallet}`);
