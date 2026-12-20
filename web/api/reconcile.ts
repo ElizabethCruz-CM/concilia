@@ -14,6 +14,7 @@ export const NETWORK_PASSPHRASE = "Test SDF Network ; September 2015";
 export const TOKEN_ID = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 
 const LOOKBACK_LEDGERS = 17_280 * 2; // about two days
+const WINDOW = 5_000; // RPC scans a limited ledger range per request
 
 type Deposit = { ref: Buffer; invoice: bigint; amount: bigint };
 const toBuffer = (u: Uint8Array) => Buffer.from(u);
@@ -26,29 +27,29 @@ async function findDeposits(server: rpc.Server): Promise<Deposit[]> {
     new Address(CONTRACT_ID).toScVal().toXDR("base64"),
     "*",
   ]];
+  const filters: rpc.Api.EventFilter[] = [{ type: "contract", contractIds: [TOKEN_ID], topics }];
   const deposits: Deposit[] = [];
-  let startLedger: number | undefined = Math.max(1, latest - LOOKBACK_LEDGERS);
-  let cursor: string | undefined;
-  for (let page = 0; page < 20; page++) {
-    const res: rpc.Api.GetEventsResponse = await server.getEvents({
-      ...(cursor ? { cursor } : { startLedger: startLedger! }),
-      filters: [{ type: "contract", contractIds: [TOKEN_ID], topics }],
-      limit: 100,
-    });
-    for (const ev of res.events) {
+  const seen = new Set<string>();
+  const collect = (events: rpc.Api.EventResponse[]) => {
+    for (const ev of events) {
+      if (seen.has(ev.id)) continue;
+      seen.add(ev.id);
       const data = scValToNative(ev.value);
       // A muxed destination puts {amount, to_muxed_id} in the event data.
-      if (data && typeof data === "object" && "to_muxed_id" in data && data.to_muxed_id != null) {
-        deposits.push({
-          ref: toBuffer(hash(Buffer.from(ev.id))),
-          invoice: BigInt(data.to_muxed_id),
-          amount: BigInt(data.amount),
-        });
+      const id = data && typeof data === "object" ? data.to_muxed_id : undefined;
+      if (typeof id === "bigint" || typeof id === "number") {
+        deposits.push({ ref: toBuffer(hash(Buffer.from(ev.id))), invoice: BigInt(id), amount: BigInt(data.amount) });
       }
     }
-    if (res.events.length < 100) break;
-    cursor = res.cursor;
-    startLedger = undefined;
+  };
+  // Scan the lookback period in windows, paging inside each window.
+  for (let start = Math.max(1, latest - LOOKBACK_LEDGERS); start <= latest; start += WINDOW) {
+    let res = await server.getEvents({ startLedger: start, endLedger: Math.min(start + WINDOW, latest + 1), filters, limit: 100 });
+    collect(res.events);
+    while (res.events.length === 100) {
+      res = await server.getEvents({ cursor: res.cursor, filters, limit: 100 });
+      collect(res.events);
+    }
   }
   return deposits;
 }
