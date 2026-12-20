@@ -114,7 +114,7 @@ main { max-width: 1140px; margin: 0 auto; padding: 0 22px 60px; }
 .grid { display: grid; grid-template-columns: 340px 1fr; gap: 22px; align-items: start; }
 .card { background: #fff; border: 2px solid var(--linea); border-radius: var(--radio); padding: 22px; box-shadow: 0 10px 30px rgba(36, 21, 47, .05); }
 .card h3 { font-size: 1.5rem; }
-form.card { scroll-margin-top: 20px; align-self: start; }
+form.card { position: relative; scroll-margin-top: 20px; align-self: start; }
 form label { display: block; font-weight: 800; margin-top: 14px; font-size: .95rem; }
 form input {
   display: block; width: 100%; margin-top: 6px; padding: 11px 14px; border: 2px solid var(--linea); border-radius: 14px;
@@ -260,7 +260,7 @@ form input.room-left { padding-left: 52px; transition: padding .3s, border-color
   .hero, .grid, .how { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(2, 1fr); }
   .hero-art { min-height: 240px; }
-  form.card { position: static; }
+  form.card { position: relative; }
   .top { flex-wrap: wrap; }
 }
 
@@ -275,7 +275,7 @@ input.upper { text-transform: uppercase; letter-spacing: .04em; }
 #profile .meta { margin: 4px 0 12px; }
 #profile { border-color: var(--amarillo); box-shadow: 0 0 0 6px rgba(255, 199, 44, .18); animation: pop .6s both cubic-bezier(.2, 1.4, .4, 1); }
 fieldset.client {
-  border: 2px dashed var(--linea); border-radius: 18px; padding: 10px 14px 4px; margin: 14px 0 6px; position: relative;
+  border: 2px dashed var(--linea); border-radius: 18px; padding: 10px 14px 4px; margin: 14px 0 6px;
 }
 fieldset.client legend { font: 800 .85rem "Nunito", system-ui, sans-serif; color: var(--rosa); padding: 0 6px; }
 .quick { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 4px; }
