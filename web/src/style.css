@@ -344,3 +344,9 @@ a.btn.ghost.wide { display: block; text-align: center; text-decoration: none; ma
   .receipt::before { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .st-Paid .badge { animation: none; }
 }
+
+/* Back to the dashboard */
+a.btn.back { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; font-weight: 800; padding: 9px 18px; border-radius: 999px; border: 2px solid var(--rosa); color: var(--rosa); background: #fff; box-shadow: 0 4px 0 #ffd1e8; transition: transform .15s, box-shadow .15s, background .15s, color .15s; }
+a.btn.back:hover { background: var(--rosa); color: #fff; transform: translateY(-2px); box-shadow: 0 6px 0 #c80066; }
+a.btn.back:active { transform: translateY(2px); box-shadow: 0 1px 0 #c80066; }
+.pay a.btn.back { margin-top: 4px; }

@@ -478,7 +478,7 @@ async function loadPay(): Promise<void> {
 function renderPay(): void {
   const app = $("#app")!;
   if (!payInv) {
-    app.innerHTML = `<div class="card pay">${axolotl("pay")}<p>${payErr ?? "…"}</p><a href="./">${t("back")}</a></div>`;
+    app.innerHTML = `<div class="card pay">${axolotl("pay")}<p>${payErr ?? "…"}</p><a class="btn ghost back" href="./">${t("back")}</a></div>`;
     return;
   }
   const i = payInv;
@@ -511,7 +511,7 @@ function renderPay(): void {
         <p class="meta auto">${t("autoNote")}</p>`
       : `<p class="done">${t("payDone")}</p>`}
       ${i.paid > 0n ? `<a class="btn ghost wide" href="?receipt=${i.id}">${tr("See payment receipt", "Ver comprobante de pago")} →</a>` : ""}
-      <p><a href="./">${t("back")}</a></p>
+      <p><a class="btn ghost back" href="./">${t("back")}</a></p>
     </div>`;
   const payBtn = $<HTMLButtonElement>("#payBtn");
   if (payBtn) payBtn.onclick = async () => {
@@ -583,7 +583,7 @@ const partyBlock = (title: string, p: Party | null) => `
 function renderReceipt(): void {
   const app = $("#app")!;
   if (!rc) {
-    app.innerHTML = `<div class="card pay">${axolotl("pay")}<p>${rcErr ?? "…"}</p><a href="./">${t("back")}</a></div>`;
+    app.innerHTML = `<div class="card pay">${axolotl("pay")}<p>${rcErr ?? "…"}</p><a class="btn ghost back" href="./">${t("back")}</a></div>`;
     return;
   }
   const { inv: i, issuer, payments } = rc;
@@ -591,7 +591,7 @@ function renderReceipt(): void {
     new Date(Number(secs) * 1000).toLocaleString(locale(), { dateStyle: "medium", timeStyle: "short" });
   app.innerHTML = `
     <div class="receipt-tools no-print">
-      <a href="./">${t("back")}</a>
+      <a class="btn ghost back" href="./">${t("back")}</a>
       <button class="btn primary" id="printBtn">${tr("Download PDF", "Descargar PDF")}</button>
     </div>
     <article class="receipt st-${i.status}">
