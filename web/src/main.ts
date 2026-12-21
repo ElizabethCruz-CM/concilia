@@ -112,6 +112,20 @@ document.querySelectorAll<HTMLButtonElement>("[data-lang]").forEach((b) => {
   };
 });
 
+// ---------- Client emails ----------
+// Kept only in this browser, never on the blockchain: everything on-chain is public.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const emailKey = (id: bigint) => `concilia:email:${CONTRACT_ID}:${id}`;
+function getEmail(id: bigint): string {
+  try { return localStorage.getItem(emailKey(id)) ?? ""; } catch { return ""; }
+}
+function setEmail(id: bigint, email: string): void {
+  try {
+    if (email) localStorage.setItem(emailKey(id), email);
+    else localStorage.removeItem(emailKey(id));
+  } catch { /* storage not available */ }
+}
+
 // ---------- Business profile (CFDI emisor) ----------
 let profile: Party | null | undefined; // undefined: not loaded yet
 let editingProfile = false;
@@ -314,6 +328,8 @@ function render(): void {
           <label>RFC<input name="crfc" required maxlength="13" class="upper" placeholder="XAXX010101000" /></label>
           <label>${tr("Tax regime", "Régimen fiscal")}<select name="cregime" required>${regimeOptions("")}</select></label>
           <label>${tr("Fiscal ZIP code", "Código postal fiscal")}<input name="czip" required inputmode="numeric" maxlength="5" placeholder="53100" /></label>
+          <label>${tr("Client email (optional)", "Correo del cliente (opcional)")}<input name="cemail" type="email" maxlength="120" placeholder="cliente@correo.com" />
+            <small class="hint">🔒 ${tr("Saved only in this browser, never on the blockchain.", "Se guarda solo en tu navegador, nunca en la blockchain.")}</small></label>
         </fieldset>
         <button class="btn primary wide" type="submit">${t("create")}</button>
         ${wallet ? `<div class="fund-row"><button class="btn ghost" type="button" id="fund">${t("fund")}</button><button class="btn ghost" type="button" id="fundUsdc">${tr("Get test USDC", "Obtener USDC de prueba")}</button></div>` : ""}
@@ -432,6 +448,9 @@ async function onCreate(e: SubmitEvent): Promise<void> {
   };
   const bad = partyError(client);
   if (bad) return toast(`❌ ${tr("Client", "Cliente")}: ${bad}`, 5000);
+  const email = String(f.get("cemail") ?? "").trim();
+  if (email && !EMAIL_RE.test(email)) return toast(`❌ ${tr("That email doesn't look right.", "Ese correo no se ve bien.")}`, 5000);
+  let newId: bigint | null = null;
   const unit = (String(f.get("cur") ?? "USDC") as Currency);
   const submit = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
   // To receive USDC the business's wallet needs a USDC trustline (one time).
@@ -440,11 +459,15 @@ async function onCreate(e: SubmitEvent): Promise<void> {
     if (!(await run(enableUsdc, tr("USDC enabled", "USDC activado"), submit))) return;
   }
   const ok = await run(
-    () => createInvoice(amount, String(f.get("ref")).trim(), due, client, unit),
+    async () => {
+      const id = await createInvoice(amount, String(f.get("ref")).trim(), due, client, unit);
+      if (id !== undefined && id !== null) newId = BigInt(id as bigint);
+    },
     t("createdOk"),
     submit,
   );
   if (ok) {
+    if (newId !== null && email) setEmail(newId, email);
     form.reset();
     confetti();
     await load();
@@ -649,6 +672,7 @@ function renderReceipt(): void {
     <div class="receipt-tools no-print">
       <a class="btn ghost back" href="./">${t("back")}</a>
       <div class="r-actions">
+        <input class="r-email" id="mailTo" type="email" placeholder="${tr("client@email.com", "correo@cliente.com")}" value="${esc(getEmail(i.id))}" title="${tr("Saved only in this browser", "Se guarda solo en tu navegador")}" />
         <button class="btn mailbtn" id="mailBtn">✉ ${tr("Send by email", "Enviar por correo")}</button>
         <button class="btn primary" id="printBtn">${tr("Download PDF", "Descargar PDF")}</button>
       </div>
@@ -737,7 +761,19 @@ function setupMail(i: Invoice, issuer: Party | null, payments: Payment[]): void 
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   };
 
+  const toInput = $<HTMLInputElement>("#mailTo")!;
+  toInput.onchange = () => {
+    const v = toInput.value.trim();
+    if (!v || EMAIL_RE.test(v)) setEmail(i.id, v);
+  };
+
   btn.onclick = async () => {
+    const to = toInput.value.trim();
+    if (to && !EMAIL_RE.test(to)) {
+      toInput.focus();
+      return toast(`❌ ${tr("That email doesn't look right.", "Ese correo no se ve bien.")}`, 4000);
+    }
+    setEmail(i.id, to);
     swimAcross();
     if (!pdf) {
       btn.disabled = true;
@@ -748,6 +784,11 @@ function setupMail(i: Invoice, issuer: Party | null, payments: Payment[]): void 
     const files = pdf ? [pdf, xml] : [xml];
     try {
       if (navigator.canShare?.({ files })) {
+        // The share menu cannot fill in "To": copy the address to paste it there.
+        if (to) {
+          navigator.clipboard?.writeText(to).catch(() => {});
+          toast(`📋 ${tr("Client email copied: paste it in “To”", "Correo del cliente copiado: pégalo en “Para”")}`, 6000);
+        }
         await navigator.share({ files, title: subject, text: body });
         return;
       }
@@ -760,7 +801,7 @@ function setupMail(i: Invoice, issuer: Party | null, payments: Payment[]): void 
     toast(tr("Files downloaded: attach them to the email", "Archivos descargados: adjúntalos al correo"), 6000);
     const note = tr("(Attach the PDF and XML that were just downloaded.)", "(Adjunta el PDF y el XML que se acaban de descargar.)");
     setTimeout(() => {
-      location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(`${body}\n\n${note}`)}`;
+      location.href = `mailto:${encodeURIComponent(to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(`${body}\n\n${note}`)}`;
     }, 600);
   };
 

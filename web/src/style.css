@@ -373,3 +373,13 @@ a.btn.back:active { transform: translateY(2px); box-shadow: 0 1px 0 #c80066; }
   padding: 12px 14px; border-radius: 16px; background: #eaf2fb; border: 2px dashed var(--azul); font-size: .9rem;
 }
 .need-usdc b { color: var(--azul); }
+
+/* Client email */
+small.hint { display: block; font-weight: 600; font-size: .72rem; color: var(--gris); margin-top: 4px; }
+.r-email {
+  flex: 1 1 220px; min-width: 0; padding: 10px 14px; border: 2px solid var(--linea); border-radius: 999px;
+  font: inherit; font-size: .9rem; background: #fff;
+}
+.r-email:focus { outline: none; border-color: var(--azul); box-shadow: 0 0 0 4px #0066cc22; }
+.receipt-tools { gap: 12px; } .receipt-tools .r-actions { flex: 1; align-items: center; }
+a.btn.back { white-space: nowrap; }
