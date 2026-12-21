@@ -89,6 +89,7 @@ document.querySelector<HTMLDivElement>("#root")!.innerHTML = `
     <a class="brand" href="./">${axolotl("mini")}<div><h1>Concilia</h1><small id="tagline"></small></div></a>
     <div class="lang"><button data-lang="en">EN</button><button data-lang="es">ES</button></div>
     <button id="connect" class="btn primary"></button>
+    <span id="hello" class="kicker hello" hidden></span>
   </header>
   <main id="app"></main>
   <footer><span id="foot"></span> · <a href="${EXPLORER}" target="_blank" rel="noopener">Stellar Expert ↗</a></footer>
@@ -101,6 +102,10 @@ function paintShell(): void {
   const c = $("#connect")!;
   c.textContent = wallet ? `✓ ${profile ? profile.name : short(wallet)}` : t("connect");
   c.title = wallet ? `${wallet}${profile ? ` · RFC ${profile.rfc}` : ""}` : "";
+  // On narrow screens the greeting sits in the header, next to the business button.
+  const hello = $("#hello")!;
+  hello.hidden = !(wallet && profile);
+  if (wallet && profile) hello.textContent = `${tr("Hi", "¡Hola")}, ${profile.name}!`;
   c.className = `btn ${wallet ? "green" : "primary"}`;
 }
 document.querySelectorAll<HTMLButtonElement>("[data-lang]").forEach((b) => {
@@ -289,7 +294,7 @@ function render(): void {
   app.innerHTML = `
     <section class="hero ${firstPaint ? "enter" : ""}">
       <div class="hero-copy">
-        <span class="kicker">${profile ? `${tr("Hi", "¡Hola")}, ${esc(profile.name)}${tr("!", "!")}` : t("heroKicker")}</span>
+        <span class="kicker ${profile ? "greet" : ""}">${profile ? `${tr("Hi", "¡Hola")}, ${esc(profile.name)}${tr("!", "!")}` : t("heroKicker")}</span>
         <h2>${t("heroTitle")}</h2>
         <p>${t("heroText")}</p>
         <a class="btn primary big" href="#new">${t("heroCta")} →</a>
