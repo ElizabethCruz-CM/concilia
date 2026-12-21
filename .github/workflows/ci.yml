@@ -12,7 +12,7 @@ jobs:
     name: Contract (Rust / Soroban)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32v1-none
@@ -24,8 +24,9 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Unit tests
         run: cargo test
+      - uses: stellar/stellar-cli@v30.0.1
       - name: Build the WASM
-        run: cargo build --target wasm32v1-none --release -p concilia
+        run: stellar contract build
 
   web:
     name: Web app (TypeScript)
@@ -34,8 +35,8 @@ jobs:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
