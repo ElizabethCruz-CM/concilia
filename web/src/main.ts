@@ -375,7 +375,7 @@ function render(): void {
             <small class="hint">🔒 ${tr("Saved only in this browser, never on the blockchain.", "Se guarda solo en tu navegador, nunca en la blockchain.")}</small></label>
         </fieldset>
         <button class="btn primary wide" type="submit">${t("create")}</button>
-        ${wallet ? `<div class="fund-row"><button class="btn ghost" type="button" id="fund">${t("fund")}</button><button class="btn ghost" type="button" id="fundUsdc">${tr("Get test USDC", "Obtener USDC de prueba")}</button></div>` : ""}
+        ${wallet ? `<div class="fund-row"><button class="btn ghost" type="button" id="fund" title="${t("fund")}">＋ ${tr("Test XLM", "XLM de prueba")}</button><button class="btn ghost" type="button" id="fundUsdc" title="${tr("Get test USDC", "Obtener USDC de prueba")}">＋ ${tr("Test USDC", "USDC de prueba")}</button></div>` : ""}
       </form>`}
 
       <div class="card">

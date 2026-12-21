@@ -349,8 +349,11 @@ form input.room-left { padding-left: 52px; transition: padding .3s, border-color
   #app > .hero { order: 0; } #app > .grid { order: 1; } #app > .stats { order: 2; margin-top: 22px; } #app > .how { order: 3; }
   .hero, .grid, .how { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(2, 1fr); }
-  .hero-art { min-height: 260px; }
-  .blob { width: 260px; height: 230px; }
+  /* Smaller ajolote on a phone, so the form is close */
+  .hero { gap: 6px; padding-top: 14px; }
+  .hero-art { min-height: 0; padding: 18px 0 8px; }
+  .axo-turn { width: 210px; }
+  .blob { width: 190px; height: 150px; border-radius: 18px; outline-offset: 6px; }
   form.card { position: relative; }
   .top { flex-wrap: wrap; row-gap: 10px; }
   .top .hello:not([hidden]) { display: inline-block; order: 4; margin-left: auto; }
@@ -477,7 +480,7 @@ a.btn.back:active { transform: translateY(2px); }
 /* Currencies */
 .amt-row { display: grid; grid-template-columns: 1fr 150px; gap: 10px; align-items: end; }
 .fund-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
-.fund-row .btn { font-size: .82rem; padding: 10px 8px; }
+.fund-row .btn { font-size: .82rem; padding: 10px 8px; white-space: nowrap; }
 .stat-extra { display: block; font-weight: 700; font-size: .8rem; color: var(--gris); margin-top: 2px; }
 .need-usdc {
   display: grid; gap: 6px; justify-items: center; text-align: center; margin: 14px 0 4px;
@@ -497,3 +500,13 @@ small.hint { display: block; font-weight: 500; font-size: .72rem; color: var(--g
 a.btn.back { white-space: nowrap; }
 
 .top .hello { display: none; }
+
+/* Small phones: amount under the title so the details get the full width */
+@media (max-width: 520px) {
+  .inv-head { flex-direction: column; gap: 6px; }
+  .amt { text-align: left; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .amt small { display: inline; }
+  .actions { gap: 6px; }
+  .actions a, .actions button { padding: 6px 10px; font-size: .8rem; }
+}
+
