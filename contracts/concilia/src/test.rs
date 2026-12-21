@@ -191,10 +191,10 @@ fn same_deposit_cannot_be_reconciled_twice() {
     let a = new_invoice(&env, &s, 300);
     let b = new_invoice(&env, &s, 300);
     s.token
-        .transfer(&s.customer, &MuxedAddress::new(s.contract.clone(), a), &300);
+        .transfer(&s.customer, MuxedAddress::new(s.contract.clone(), a), &300);
     // Another deposit is waiting on the contract too.
     s.token
-        .transfer(&s.customer, &MuxedAddress::new(s.contract.clone(), b), &300);
+        .transfer(&s.customer, MuxedAddress::new(s.contract.clone(), b), &300);
 
     s.client.reconcile(&a, &300, &r(&env, 7), &s.token.address);
     assert!(s.client.is_reconciled(&r(&env, 7)));
@@ -288,11 +288,8 @@ fn payments_history_records_each_method() {
     let s = setup(&env);
     let id = new_invoice(&env, &s, 1_000);
     s.client.pay(&s.customer, &id, &400);
-    s.token.transfer(
-        &s.customer,
-        &MuxedAddress::new(s.contract.clone(), id),
-        &600,
-    );
+    s.token
+        .transfer(&s.customer, MuxedAddress::new(s.contract.clone(), id), &600);
     s.client.reconcile(&id, &600, &r(&env, 3), &s.token.address);
 
     let payments = s.client.get_payments(&id);
@@ -333,11 +330,7 @@ fn invoices_in_another_currency() {
     assert_eq!(s.token.balance(&s.merchant), 0);
 
     // A deposit must be reconciled in the invoice's own currency.
-    usdc.transfer(
-        &s.customer,
-        &MuxedAddress::new(s.contract.clone(), id),
-        &600,
-    );
+    usdc.transfer(&s.customer, MuxedAddress::new(s.contract.clone(), id), &600);
     let wrong = s
         .client
         .try_reconcile(&id, &600, &r(&env, 9), &s.token.address);

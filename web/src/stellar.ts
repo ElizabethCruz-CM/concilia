@@ -354,9 +354,16 @@ export function depositAddress(id: bigint | number): string {
 }
 
 // ---------- Amounts ----------
+// Accepts "1250.5", "1,250.50" (comma as thousands) and "1250,5" (comma as decimal).
 export function toUnits(str: string): bigint {
-  const [w = "0", f = ""] = str.trim().replace(",", ".").split(".");
-  if (!/^\d*$/.test(w) || !/^\d*$/.test(f)) throw new Error("bad amount");
+  let v = str.trim().replace(/\s/g, "");
+  if (v.includes(".")) v = v.replace(/,(?=\d{3}(\D|$))/g, "");
+  else if (/^\d{1,3}(,\d{3})+$/.test(v)) v = v.replace(/,/g, "");
+  else v = v.replace(",", ".");
+  const parts = v.split(".");
+  if (parts.length > 2) throw new Error("bad amount");
+  const [w = "0", f = ""] = parts;
+  if (!/^\d*$/.test(w) || !/^\d*$/.test(f) || f.length > Number(DECIMALS) || !(w + f)) throw new Error("bad amount");
   const d = Number(DECIMALS);
   return BigInt(w || "0") * 10n ** DECIMALS + BigInt((f + "0".repeat(d)).slice(0, d));
 }

@@ -203,7 +203,7 @@ impl Concilia {
         if amount <= 0 {
             return Err(Error::InvalidAmount);
         }
-        if reference.len() == 0 || reference.len() > MAX_REFERENCE {
+        if reference.is_empty() || reference.len() > MAX_REFERENCE {
             return Err(Error::InvalidReference);
         }
         if !env
@@ -484,7 +484,7 @@ fn all_digits(s: &String, len: usize) -> bool {
 }
 
 fn valid_party(p: &Party) -> bool {
-    p.name.len() > 0
+    !p.name.is_empty()
         && p.name.len() <= 120
         && valid_rfc(&p.rfc)
         && all_digits(&p.regime, 3)

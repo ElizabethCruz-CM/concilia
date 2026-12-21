@@ -1,5 +1,7 @@
 # Concilia 🦎
 
+[![CI](https://github.com/ElizabethCruz-CM/concilia/actions/workflows/ci.yml/badge.svg)](https://github.com/ElizabethCruz-CM/concilia/actions/workflows/ci.yml)
+
 **Invoices that reconcile themselves.** Dollar (USDC) and XLM payments for Mexican small businesses on Stellar, with **one deposit address per invoice** inside a single smart contract.
 
 🌐 **Live app:** https://concilia-kappa.vercel.app
@@ -12,6 +14,17 @@ Built for **Stellar Hacks: Full Orbit** on **Protocol 30** (soroban-sdk 30, Stel
 ## The problem
 
 In Mexico, small businesses (PyMEs) get paid by bank transfer, and then someone has to **reconcile**: match every deposit to the right invoice. Clients pay partial amounts, round the numbers, forget the reference or pay two invoices at once. An accountant spends hours with a spreadsheet asking *"who sent me these $5,000?"*.
+
+## Who it is for
+
+**Businesses that sell to foreigners in Mexico**, starting with Mexico City. Shops, restaurants, hotels, tour operators and coworkings in tourist areas like the Centro Histórico, Roma or Condesa serve visitors and remote workers who carry dollars, not pesos.
+
+- Mexico received a record **47.7 million international tourists in 2025** (INEGI), and Mexico City reported **61.2 million visitors** that year.
+- A foreign customer paying by card or by an international transfer loses money to exchange rates and fees, and the business waits days for a transfer it then has to match by hand.
+- With Concilia the customer pays **in USDC from any Stellar wallet** to the invoice's own address, the money settles in seconds, and the business gets a **payment receipt with the fiscal data** (RFC, tax regime, ZIP) it needs to issue the CFDI.
+- **Pesos in and out:** Stellar already has anchors in Mexico that turn USDC into pesos over **SPEI** (for example Alfred Pay and Etherfuse), and a peso stablecoin (MXNe) is live on Stellar. Concilia does not hold anyone's money: it reconciles, and the business cashes out with the anchor it chooses.
+
+Why I am building this: I coordinate projects and invoicing at a software company in Mexico, and matching payments to invoices is work I do by hand. **Next step:** interviews with businesses in tourist areas of Mexico City to validate prices, the receipt and the cash-out flow.
 
 ## The solution
 
@@ -211,6 +224,7 @@ stellar contract invoke --id concilia --source me --network testnet -- \
 cd web
 npm install
 npm run dev          # app at http://localhost:5173
+npm test             # web unit tests (Vitest)
 npm run build        # type-check and production build
 ```
 
@@ -227,16 +241,21 @@ npx vercel dev         # app + /api/reconcile
 
 ## Tests
 
-`contracts/concilia/src/test.rs` (17 tests) covers: increasing ids, full and partial payments, rejected direct overpayment, closed invoices, reconciling a muxed deposit, flagged overpayment on reconcile, **reconcile cannot invent money**, cancel rules, unknown invoices, **a real muxed transfer reconciled end to end**, **the same deposit cannot be reconciled twice**, profile and client RFC validation, payment history, **invoices in a second currency** (not accepted until added, paid directly, deposit in the wrong currency rejected), **the owner role separate from the operator**, and the reference length limit.
+Every push runs **CI on GitHub Actions** (`.github/workflows/ci.yml`): `cargo fmt`, `cargo clippy -D warnings`, the contract tests and the WASM build; then `npm audit`, the web tests and the type-checked production build.
+
+**Contract:** `contracts/concilia/src/test.rs` (17 tests) covers: increasing ids, full and partial payments, rejected direct overpayment, closed invoices, reconciling a muxed deposit, flagged overpayment on reconcile, **reconcile cannot invent money**, cancel rules, unknown invoices, **a real muxed transfer reconciled end to end**, **the same deposit cannot be reconciled twice**, profile and client RFC validation, payment history, **invoices in a second currency** (not accepted until added, paid directly, deposit in the wrong currency rejected), **the owner role separate from the operator**, and the reference length limit.
+
+**Web app:** `web/src/logic.test.ts` (11 tests, Vitest) covers: the W… deposit address really is the contract plus the invoice id, amounts with comma or dot (`1,000.50`, `12,5`) and invalid ones, RFC and fiscal-data validation, and the receipt XML (folio, "not a CFDI" notice, balance, payments with their transactions, and **escaping of everything the user typed**). Run them with `cd web && npm test`.
 
 Verified on testnet: an XLM invoice and a **USDC invoice paid to their W… addresses from outside the app and marked Paid by the reconciler**, after upgrading the live contract.
 
 ## Tech
 
-Rust · Soroban SDK 30 · Stellar CLI 30.1 · TypeScript · Vite · @stellar/stellar-sdk 17 · Varial/Freighter API · write-excel-file · jsPDF · Vercel
+Rust · Soroban SDK 30 · GitHub Actions · Stellar CLI 30.1 · TypeScript · Vite · Vitest · @stellar/stellar-sdk 17 · Varial/Freighter API · write-excel-file · jsPDF · Vercel
 
 ## Roadmap
 
+- Cash-out to pesos from the app with a Stellar anchor (SEP-24) over SPEI
 - MXN stablecoin alongside USDC
 - Send the invoice data to a PAC to stamp the CFDI, and attach the payment complement (REP) automatically
 - Client emails synced across devices in a private database (never on-chain)
