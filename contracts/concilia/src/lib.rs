@@ -89,6 +89,11 @@ pub enum DataKey {
     Reconciled(BytesN<32>),
     Profile(Address),
     Payments(u64),
+    /// Currency of an invoice. Missing means the base token, so invoices
+    /// created before multi-currency keep working after the upgrade.
+    InvoiceToken(u64),
+    /// Extra accepted currencies (besides the base token).
+    Tokens,
 }
 
 #[contracterror]
@@ -105,6 +110,8 @@ pub enum Error {
     InvalidProfile = 8,
     ProfileRequired = 9,
     InvalidClient = 10,
+    TokenNotAccepted = 11,
+    TokenMismatch = 12,
 }
 
 #[contractevent]
@@ -182,8 +189,12 @@ impl Concilia {
         reference: String,
         due_date: u64,
         client: Party,
+        token: Address,
     ) -> Result<u64, Error> {
         merchant.require_auth();
+        if !accepts(&env, &token) {
+            return Err(Error::TokenNotAccepted);
+        }
         if amount <= 0 {
             return Err(Error::InvalidAmount);
         }
@@ -214,6 +225,13 @@ impl Concilia {
             client,
         };
         save(&env, &invoice);
+        if token != base_token(&env) {
+            let key = DataKey::InvoiceToken(id);
+            env.storage().persistent().set(&key, &token);
+            env.storage()
+                .persistent()
+                .extend_ttl(&key, TTL_THRESHOLD, TTL_BUMP);
+        }
 
         InvoiceCreated {
             id,
@@ -238,7 +256,11 @@ impl Concilia {
             return Err(Error::Overpayment);
         }
 
-        token_client(&env).transfer(&payer, &invoice.merchant, &amount);
+        token::Client::new(&env, &invoice_token(&env, invoice_id)).transfer(
+            &payer,
+            &invoice.merchant,
+            &amount,
+        );
         apply_payment(&env, &mut invoice, amount, PayMethod::Direct);
         Ok(())
     }
@@ -247,11 +269,13 @@ impl Concilia {
     /// address and forwards it to the merchant. `payment_ref` identifies the
     /// deposit (a hash of its transfer event), so it can only be used once.
     /// Overpayments are kept and flagged, since the money already arrived.
+    /// `token` is the currency that arrived; it must be the invoice's.
     pub fn reconcile(
         env: Env,
         invoice_id: u64,
         amount: i128,
         payment_ref: BytesN<32>,
+        token: Address,
     ) -> Result<(), Error> {
         admin(&env).require_auth();
         if amount <= 0 {
@@ -265,8 +289,11 @@ impl Concilia {
         if invoice.status == Status::Cancelled {
             return Err(Error::InvoiceClosed);
         }
+        if token != invoice_token(&env, invoice_id) {
+            return Err(Error::TokenMismatch);
+        }
 
-        let token = token_client(&env);
+        let token = token::Client::new(&env, &token);
         let here = env.current_contract_address();
         if token.balance(&here) < amount {
             return Err(Error::NotEnoughUnreconciledFunds);
@@ -336,7 +363,32 @@ impl Concilia {
     }
 
     pub fn token(env: Env) -> Address {
-        env.storage().instance().get(&DataKey::Token).unwrap()
+        base_token(&env)
+    }
+
+    /// Currencies invoices can use: the base token first, then the added ones.
+    pub fn tokens(env: Env) -> Vec<Address> {
+        let mut all = Vec::from_array(&env, [base_token(&env)]);
+        all.append(&extra_tokens(&env));
+        all
+    }
+
+    /// The admin accepts one more currency (a Stellar asset contract).
+    pub fn add_token(env: Env, token: Address) {
+        admin(&env).require_auth();
+        if accepts(&env, &token) {
+            return;
+        }
+        let mut extra = extra_tokens(&env);
+        extra.push_back(token);
+        env.storage().instance().set(&DataKey::Tokens, &extra);
+        bump_instance(&env);
+    }
+
+    /// Currency of an invoice.
+    pub fn get_invoice_token(env: Env, invoice_id: u64) -> Result<Address, Error> {
+        load(&env, invoice_id)?;
+        Ok(invoice_token(&env, invoice_id))
     }
 
     pub fn admin(env: Env) -> Address {
@@ -348,9 +400,26 @@ fn admin(env: &Env) -> Address {
     env.storage().instance().get(&DataKey::Admin).unwrap()
 }
 
-fn token_client(env: &Env) -> token::Client<'_> {
-    let addr: Address = env.storage().instance().get(&DataKey::Token).unwrap();
-    token::Client::new(env, &addr)
+fn base_token(env: &Env) -> Address {
+    env.storage().instance().get(&DataKey::Token).unwrap()
+}
+
+fn extra_tokens(env: &Env) -> Vec<Address> {
+    env.storage()
+        .instance()
+        .get(&DataKey::Tokens)
+        .unwrap_or(Vec::new(env))
+}
+
+fn accepts(env: &Env, token: &Address) -> bool {
+    *token == base_token(env) || extra_tokens(env).contains(token)
+}
+
+fn invoice_token(env: &Env, invoice_id: u64) -> Address {
+    env.storage()
+        .persistent()
+        .get(&DataKey::InvoiceToken(invoice_id))
+        .unwrap_or_else(|| base_token(env))
 }
 
 fn is_closed(invoice: &Invoice) -> bool {

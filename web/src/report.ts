@@ -3,7 +3,7 @@ import writeXlsxFile, { type Cell, type Row } from "write-excel-file/browser";
 import { lang, locale } from "./i18n";
 import {
   attachTxHashes, CONTRACT_ID, DECIMALS, depositAddress, getPayments, getProfile, type Invoice,
-  type Party, type Payment, regimeName, UNIT,
+  type Party, type Payment, regimeName, type Currency,
 } from "./stellar";
 
 export const tr = (en: string, es: string) => (lang === "es" ? es : en);
@@ -88,7 +88,7 @@ export async function exportXlsx(list: Invoice[]): Promise<void> {
         money(i.amount),
         money(i.paid),
         money(i.amount > i.paid && i.status !== "Cancelled" ? i.amount - i.paid : 0n),
-        UNIT,
+        i.unit,
         { type: Number, value: payments.filter((p) => p.invoice === i.id).length },
         when(i.created_at),
         when(i.due_date),
@@ -115,7 +115,7 @@ export async function exportXlsx(list: Invoice[]): Promise<void> {
         when(p.at, true),
         methodName(p.method),
         money(p.amount),
-        UNIT,
+        i.unit,
         p.txHash ?? tr("(older than the RPC history)", "(fuera del historial del RPC)"),
         p.txHash ? link(txUrl(p.txHash), "Stellar Expert ↗") : { value: "—" },
       ];
@@ -123,7 +123,10 @@ export async function exportXlsx(list: Invoice[]): Promise<void> {
   ];
 
   const live = list.filter((i) => i.status !== "Cancelled");
-  const total = (f: (i: Invoice) => bigint) => live.reduce((a, i) => a + f(i), 0n);
+  const units: Currency[] = (["USDC", "XLM"] as Currency[]).filter((u) => live.some((i) => i.unit === u));
+  const total = (u: Currency, f: (i: Invoice) => bigint) => live.filter((i) => i.unit === u).reduce((a, i) => a + f(i), 0n);
+  const perUnit = (name: string, f: (i: Invoice) => bigint): Row[] =>
+    units.map((u) => [label(`${name} (${u})`), money(total(u, f))]);
   const label = (v: string): Cell => ({ value: v, fontWeight: "bold" });
   const summary: Row[] = [
     [{ value: tr("Concilia · Reconciliation report", "Concilia · Reporte de conciliación"), fontWeight: "bold", fontSize: 16, textColor: PINK, columnSpan: 2 }, null],
@@ -131,9 +134,9 @@ export async function exportXlsx(list: Invoice[]): Promise<void> {
     [label(tr("Network", "Red")), "Stellar testnet"],
     [label(tr("Contract", "Contrato")), CONTRACT_ID],
     [],
-    [label(tr("Billed", "Facturado")), money(total((i) => i.amount))],
-    [label(tr("Collected", "Cobrado")), money(total((i) => i.paid))],
-    [label(tr("Outstanding", "Por cobrar")), money(total((i) => (i.amount > i.paid ? i.amount - i.paid : 0n)))],
+    ...perUnit(tr("Billed", "Facturado"), (i) => i.amount),
+    ...perUnit(tr("Collected", "Cobrado"), (i) => i.paid),
+    ...perUnit(tr("Outstanding", "Por cobrar"), (i) => (i.amount > i.paid ? i.amount - i.paid : 0n)),
     [label(tr("Invoices", "Facturas")), { type: Number, value: list.length }],
     [label(tr("Paid", "Pagadas")), { type: Number, value: list.filter((i) => i.status === "Paid" || i.status === "Overpaid").length }],
     [label(tr("Overdue", "Vencidas")), { type: Number, value: list.filter((i) => daysLate(i) > 0).length }],
@@ -175,7 +178,7 @@ export function receiptXml(i: Invoice, issuer: Party | null, payments: Payment[]
   const balance = i.amount > i.paid && i.status !== "Cancelled" ? i.amount - i.paid : 0n;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!-- Registro de pago de Concilia. NO es un CFDI ni sustituye a la factura timbrada por un PAC. -->
-<concilia:Comprobante xmlns:concilia="https://concilia-kappa.vercel.app/xml/v1" Version="1.0" Folio="${folio(i.id)}" Referencia="${xa(i.reference)}" Estado="${i.status}" Fecha="${iso(i.created_at)}" Vence="${iso(i.due_date)}" Moneda="${UNIT}" Total="${num(i.amount)}" Pagado="${num(i.paid)}" Saldo="${num(balance)}">
+<concilia:Comprobante xmlns:concilia="https://concilia-kappa.vercel.app/xml/v1" Version="1.0" Folio="${folio(i.id)}" Referencia="${xa(i.reference)}" Estado="${i.status}" Fecha="${iso(i.created_at)}" Vence="${iso(i.due_date)}" Moneda="${i.unit}" Total="${num(i.amount)}" Pagado="${num(i.paid)}" Saldo="${num(balance)}">
 ${partyXml("Emisor", issuer)}
 ${partyXml("Receptor", i.client)}
 ${payments.length ? `  <concilia:Pagos>

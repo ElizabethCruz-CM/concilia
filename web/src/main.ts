@@ -6,7 +6,7 @@ import {
   cancelInvoice, connectWallet, createInvoice, DECIMALS, depositAddress, EXPLORER, fundWithFriendbot,
   getInvoice, getProfile, hasFreighter, type Invoice, listInvoices, type Party, type Payment, payInvoice,
   payToDepositAddress, reconcileNow, REGIMES, regimeName, restoreWallet, RFC_FOREIGN, RFC_PUBLIC, RFC_RE,
-  setProfile, toUnits, UNIT, validParty, wallet, ZIP_RE, CONTRACT_ID,
+  setProfile, toUnits, validParty, wallet, ZIP_RE, CONTRACT_ID, type Currency, usdcState, enableUsdc, getTestUsdc,
 } from "./stellar";
 import { exportXlsx, folio, methodName, paymentsOf, receiptPdf, receiptUrl, receiptXml, statusName, tr, txUrl } from "./report";
 
@@ -17,8 +17,8 @@ const esc = (s: string) =>
 const short = (a: string) => (a ? `${a.slice(0, 5)}…${a.slice(-4)}` : "");
 const unitsToNumber = (v: bigint) => Number(v) / 10 ** Number(DECIMALS);
 
-function fmt(v: bigint): string {
-  return unitsToNumber(v).toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 7 }) + " " + UNIT;
+function fmt(v: bigint, unit: Currency = "XLM"): string {
+  return unitsToNumber(v).toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 7 }) + " " + unit;
 }
 function fmtDate(secs: bigint): string {
   return Number(secs)
@@ -66,7 +66,7 @@ function confetti(): void {
 }
 
 // Numbers that count up.
-function countUp(el: HTMLElement, to: number, isMoney: boolean): void {
+function countUp(el: HTMLElement, to: number, isMoney: boolean, unit = "XLM"): void {
   const from = Number(el.dataset.v ?? 0);
   el.dataset.v = String(to);
   const start = performance.now(), dur = 900;
@@ -74,7 +74,7 @@ function countUp(el: HTMLElement, to: number, isMoney: boolean): void {
     const k = Math.min(1, (now - start) / dur), e = 1 - Math.pow(1 - k, 3);
     const v = from + (to - from) * e;
     el.textContent = isMoney
-      ? v.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " " + UNIT
+      ? v.toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " " + unit
       : String(Math.round(v));
     if (k < 1) requestAnimationFrame(step);
   };
@@ -264,8 +264,13 @@ function render(): void {
   const formState = saveForm();
   const list = (invoices ?? []).filter((i) => !onlyMine || !wallet || i.merchant === wallet);
   const live = list.filter((i) => i.status !== "Cancelled");
-  const sum = (f: (i: Invoice) => bigint) => live.reduce((a, i) => a + f(i), 0n);
-  const totals = [sum((i) => i.amount), sum((i) => i.paid), sum(balanceOf)];
+  // Money tiles: the main currency big, the other one below when it has invoices.
+  const main: Currency = live.some((i) => i.unit === "USDC") || !live.length ? "USDC" : "XLM";
+  const other: Currency = main === "USDC" ? "XLM" : "USDC";
+  const sum = (u: Currency, f: (i: Invoice) => bigint) => live.filter((i) => i.unit === u).reduce((a, i) => a + f(i), 0n);
+  const fields: ((i: Invoice) => bigint)[] = [(i) => i.amount, (i) => i.paid, balanceOf];
+  const totals = fields.map((f) => sum(main, f));
+  const extra = live.some((i) => i.unit === other) ? fields.map((f) => sum(other, f)) : null;
 
   app.innerHTML = `
     <section class="hero ${firstPaint ? "enter" : ""}">
@@ -286,7 +291,7 @@ function render(): void {
     </section>
 
     <section class="stats">
-      ${["stTotal", "stPaid", "stDue", "stCount"].map((k, n) => `<div class="stat s${n}" style="--d:${n}"><span>${t(k)}</span><b data-stat="${n}">—</b></div>`).join("")}
+      ${["stTotal", "stPaid", "stDue", "stCount"].map((k, n) => `<div class="stat s${n}" style="--d:${n}"><span>${t(k)}</span><b data-stat="${n}">—</b>${extra && n < 3 ? `<small class="stat-extra">+ ${fmt(extra[n], other)}</small>` : ""}</div>`).join("")}
     </section>
 
     <section class="grid">
@@ -294,7 +299,10 @@ function render(): void {
       <form class="card" id="new">
         <h3>${t("newInvoice")}</h3>
         <label>${t("reference")}<input name="ref" required maxlength="40" placeholder="F-2026-001" /></label>
-        <label>${t("amount")} (${UNIT})<input name="amt" required inputmode="decimal" placeholder="250.00" /></label>
+        <div class="amt-row">
+          <label>${t("amount")}<input name="amt" required inputmode="decimal" placeholder="250.00" /></label>
+          <label>${tr("Currency", "Moneda")}<select name="cur"><option value="USDC">USDC · ${tr("dollar", "dólar")}</option><option value="XLM">XLM</option></select></label>
+        </div>
         <label>${t("due")}<input name="due" type="date" /></label>
         <fieldset class="client">
           <legend>${tr("Client (receiver)", "Cliente (receptor)")}</legend>
@@ -308,7 +316,7 @@ function render(): void {
           <label>${tr("Fiscal ZIP code", "Código postal fiscal")}<input name="czip" required inputmode="numeric" maxlength="5" placeholder="53100" /></label>
         </fieldset>
         <button class="btn primary wide" type="submit">${t("create")}</button>
-        ${wallet ? `<button class="btn ghost wide" type="button" id="fund">${t("fund")}</button>` : ""}
+        ${wallet ? `<div class="fund-row"><button class="btn ghost" type="button" id="fund">${t("fund")}</button><button class="btn ghost" type="button" id="fundUsdc">${tr("Get test USDC", "Obtener USDC de prueba")}</button></div>` : ""}
       </form>`}
 
       <div class="card">
@@ -333,7 +341,7 @@ function render(): void {
   [...totals.map(unitsToNumber), list.length].forEach((v, n) => {
     const el = app.querySelector<HTMLElement>(`[data-stat="${n}"]`)!;
     el.dataset.v = String(lastStats[n] ?? 0);
-    countUp(el, v, isMoney[n]);
+    countUp(el, v, isMoney[n], main);
     lastStats[n] = v;
   });
 
@@ -366,6 +374,8 @@ function render(): void {
   if (mine) mine.onchange = () => { onlyMine = mine.checked; render(); };
   const fund = $<HTMLButtonElement>("#fund");
   if (fund) fund.onclick = async () => { await fundWithFriendbot(); toast(t("funded")); };
+  const fundUsdc = $<HTMLButtonElement>("#fundUsdc");
+  if (fundUsdc) fundUsdc.onclick = () => void getUsdc(fundUsdc, "10");
   app.querySelectorAll<HTMLButtonElement>("[data-act]").forEach((b) => {
     b.onclick = () => void onAction(b, b.dataset.act!, BigInt(b.dataset.id!));
   });
@@ -375,7 +385,7 @@ const lastStats: number[] = [];
 function invoiceCard(i: Invoice, n: number): string {
   const pct = i.amount ? Number((i.paid * 100n) / i.amount) : 0;
   const mine = wallet && i.merchant === wallet;
-  const msg = t("waMsg").replace("{ref}", i.reference).replace("{amt}", fmt(i.amount));
+  const msg = t("waMsg").replace("{ref}", i.reference).replace("{amt}", fmt(i.amount, i.unit));
   const wa = `https://wa.me/?text=${encodeURIComponent(`${msg} ${payLink(i.id)}`)}`;
   return `
     <article class="inv st-${i.status}" style="--d:${Math.min(n, 8)}">
@@ -385,7 +395,7 @@ function invoiceCard(i: Invoice, n: number): string {
           <div class="client-line">${esc(i.client.name)} · <span class="mono-in">${esc(i.client.rfc)}</span></div>
           <div class="meta">${folio(i.id)} · ${t("created")} ${fmtDate(i.created_at)} · ${t("dueOn")} ${fmtDate(i.due_date)}</div>
         </div>
-        <div class="amt">${fmt(i.amount)}<small>${fmt(i.paid)} ${t("paid")}</small></div>
+        <div class="amt">${fmt(i.amount, i.unit)}<small>${fmt(i.paid, i.unit)} ${t("paid")}</small></div>
       </div>
       <div class="bar"><i style="--w:${Math.min(pct, 100)}%"></i></div>
       <div class="actions">
@@ -422,15 +432,44 @@ async function onCreate(e: SubmitEvent): Promise<void> {
   };
   const bad = partyError(client);
   if (bad) return toast(`❌ ${tr("Client", "Cliente")}: ${bad}`, 5000);
+  const unit = (String(f.get("cur") ?? "USDC") as Currency);
+  const submit = form.querySelector<HTMLButtonElement>("button[type=submit]")!;
+  // To receive USDC the business's wallet needs a USDC trustline (one time).
+  if (unit === "USDC" && !(await usdcState()).trust) {
+    toast(tr("First, let your wallet receive USDC (one time)", "Primero activa USDC en tu wallet (solo una vez)"), 5000);
+    if (!(await run(enableUsdc, tr("USDC enabled", "USDC activado"), submit))) return;
+  }
   const ok = await run(
-    () => createInvoice(amount, String(f.get("ref")).trim(), due, client),
+    () => createInvoice(amount, String(f.get("ref")).trim(), due, client, unit),
     t("createdOk"),
-    form.querySelector<HTMLButtonElement>("button[type=submit]")!,
+    submit,
   );
   if (ok) {
     form.reset();
     confetti();
     await load();
+  }
+}
+
+// Test USDC for the connected wallet (swap of test XLM on the testnet exchange).
+async function getUsdc(btn: HTMLButtonElement, amount: string): Promise<boolean> {
+  btn.disabled = true;
+  toast(tr("Getting test USDC…", "Consiguiendo USDC de prueba…"), 20000);
+  try {
+    await getTestUsdc(amount);
+    toast(`✅ ${tr(`You got ${amount} test USDC`, `Recibiste ${amount} USDC de prueba`)}`);
+    confetti();
+    return true;
+  } catch (e) {
+    console.error(e);
+    const noMarket = (e as Error).message === "NO_USDC_MARKET";
+    toast(noMarket
+      ? tr("No USDC market right now: get it at faucet.circle.com (Stellar testnet)", "Ahorita no hay mercado de USDC: pídelo en faucet.circle.com (Stellar testnet)")
+      : `❌ ${(e as Error).message}`, 8000);
+    if (noMarket) window.open("https://faucet.circle.com/", "_blank", "noopener");
+    return false;
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -461,6 +500,7 @@ async function onAction(btn: HTMLButtonElement, act: string, id: bigint): Promis
 // ---------- Pay page ----------
 let payInv: Invoice | null = null;
 let payIssuer: Party | null = null;
+let payUsdc: { trust: boolean; balance: bigint } | null = null; // payer's USDC, for USDC invoices
 let payErr: string | null = null;
 let reconciling = false;
 const isOpen = (i: Invoice) => i.status === "Pending" || i.status === "Partial";
@@ -469,6 +509,7 @@ async function loadPay(): Promise<void> {
   try {
     payInv = await getInvoice(BigInt(payId!));
     payIssuer = await getProfile(payInv.merchant).catch(() => null);
+    payUsdc = payInv.unit === "USDC" && wallet ? await usdcState().catch(() => null) : null;
   } catch (e) {
     console.error(e);
     payErr = t("notFound");
@@ -490,16 +531,22 @@ function renderPay(): void {
       ${axolotl("pay", open ? "idle" : "happy")}
       <span class="badge">${t(i.status)}</span>
       <h2>${t("payTitle")} #${i.id} · ${esc(i.reference)}</h2>
-      <div class="total">${fmt(open ? left : i.amount)}</div>
+      <div class="total">${fmt(open ? left : i.amount, i.unit)}</div>
       <dl>
         <dt>${t("payTo")}</dt><dd>${payIssuer ? `<b>${esc(payIssuer.name)}</b> · RFC ${esc(payIssuer.rfc)}` : ""}<div class="mono small">${i.merchant}</div></dd>
         <dt>${tr("Client", "Cliente")}</dt><dd>${esc(i.client.name)} · RFC ${esc(i.client.rfc)}</dd>
         <dt>Folio</dt><dd>${folio(i.id)}</dd>
-        <dt>${t("amount")}</dt><dd>${fmt(i.amount)}</dd>
-        <dt>${t("balance")}</dt><dd>${fmt(left)}</dd>
+        <dt>${t("amount")}</dt><dd>${fmt(i.amount, i.unit)}</dd>
+        <dt>${t("balance")}</dt><dd>${fmt(left, i.unit)}</dd>
         <dt>${t("dueOn")}</dt><dd>${fmtDate(i.due_date)}</dd>
       </dl>
       ${reconciling ? `<div class="reconciling">${t("reconciling")}</div>` : ""}
+      ${open && i.unit === "USDC" && payUsdc && payUsdc.balance < left ? `
+        <div class="need-usdc">
+          <b>${tr("This invoice is in USDC (digital dollars)", "Esta factura es en USDC (dólares digitales)")}</b>
+          <span>${tr("Your wallet has", "Tu wallet tiene")} ${fmt(payUsdc.balance, "USDC")}. ${tr("For this test you can get some:", "Para la prueba puedes conseguir:")}</span>
+          <button class="btn green sm" id="getUsdc">${tr("Get", "Conseguir")} ${((left - payUsdc.balance + 9_999_999n) / 10_000_000n).toString()} USDC ${tr("for testing", "de prueba")}</button>
+        </div>` : ""}
       ${open ? `
         <button class="btn primary big wide" id="payBtn">${t("payNow")}</button>
         <div class="or"><span>${t("or")}</span></div>
@@ -514,6 +561,14 @@ function renderPay(): void {
       ${i.paid > 0n ? `<a class="btn ghost wide" href="?receipt=${i.id}">${tr("See payment receipt", "Ver comprobante de pago")} →</a>` : ""}
       <p><a class="btn ghost back" href="./">${t("back")}</a></p>
     </div>`;
+  const getBtn = $<HTMLButtonElement>("#getUsdc");
+  if (getBtn && payUsdc) {
+    const need = left - payUsdc.balance;
+    const whole = (need + 9_999_999n) / 10_000_000n; // round up to whole USDC
+    getBtn.onclick = async () => {
+      if (await getUsdc(getBtn, String(whole))) await loadPay();
+    };
+  }
   const payBtn = $<HTMLButtonElement>("#payBtn");
   if (payBtn) payBtn.onclick = async () => {
     if (await run(() => payInvoice(i.id, left), t("paidOk"), payBtn)) {
@@ -525,7 +580,7 @@ function renderPay(): void {
   if (copyW) copyW.onclick = () => void copy(depositAddress(i.id));
   const payW = $<HTMLButtonElement>("#payW");
   if (payW) payW.onclick = async () => {
-    if (!(await run(() => payToDepositAddress(i.id, left), t("sentToW"), payW))) return;
+    if (!(await run(() => payToDepositAddress(i.id, left, i.token), t("sentToW"), payW))) return;
     reconciling = true;
     renderPay();
     await reconcileNow();
@@ -613,14 +668,14 @@ function renderReceipt(): void {
       </div>
       <table class="r-table">
         <thead><tr><th>${tr("Reference", "Referencia")}</th><th>${tr("Issued", "Emitida")}</th><th>${tr("Due", "Vence")}</th><th>${tr("Amount", "Monto")}</th><th>${tr("Paid", "Pagado")}</th><th>${tr("Balance", "Saldo")}</th></tr></thead>
-        <tbody><tr><td>${esc(i.reference)}</td><td>${fmtDate(i.created_at)}</td><td>${fmtDate(i.due_date)}</td><td>${fmt(i.amount)}</td><td>${fmt(i.paid)}</td><td>${fmt(balanceOf(i))}</td></tr></tbody>
+        <tbody><tr><td>${esc(i.reference)}</td><td>${fmtDate(i.created_at)}</td><td>${fmtDate(i.due_date)}</td><td>${fmt(i.amount, i.unit)}</td><td>${fmt(i.paid, i.unit)}</td><td>${fmt(balanceOf(i), i.unit)}</td></tr></tbody>
       </table>
       <h3>${tr("Payments", "Pagos")}</h3>
       <table class="r-table">
         <thead><tr><th>${tr("Date", "Fecha")}</th><th>${tr("Method", "Método")}</th><th>${tr("Amount", "Monto")}</th><th>${tr("Stellar transaction", "Transacción en Stellar")}</th></tr></thead>
-        <tbody>${payments.length ? payments.map((p) => `<tr><td>${dt(p.at)}</td><td>${methodName(p.method)}</td><td>${fmt(p.amount)}</td><td class="mono-in">${p.txHash ? `<a href="${txUrl(p.txHash)}" target="_blank" rel="noopener">${p.txHash.slice(0, 10)}…${p.txHash.slice(-6)} ↗</a>` : "—"}</td></tr>`).join("") : `<tr><td colspan="4">${tr("No payments yet", "Sin pagos todavía")}</td></tr>`}</tbody>
+        <tbody>${payments.length ? payments.map((p) => `<tr><td>${dt(p.at)}</td><td>${methodName(p.method)}</td><td>${fmt(p.amount, i.unit)}</td><td class="mono-in">${p.txHash ? `<a href="${txUrl(p.txHash)}" target="_blank" rel="noopener">${p.txHash.slice(0, 10)}…${p.txHash.slice(-6)} ↗</a>` : "—"}</td></tr>`).join("") : `<tr><td colspan="4">${tr("No payments yet", "Sin pagos todavía")}</td></tr>`}</tbody>
       </table>
-      <div class="r-total"><span>${tr("Total paid", "Total pagado")}</span><b>${fmt(i.paid)}</b></div>
+      <div class="r-total"><span>${tr("Total paid", "Total pagado")}</span><b>${fmt(i.paid, i.unit)}</b></div>
       ${balanceOf(i) > 0n && i.status !== "Cancelled" ? `<div class="r-pay"><span>${tr("Pay the balance here", "Paga el saldo aquí")}</span><a href="${payLink(i.id)}">${payLink(i.id)}</a></div>` : ""}
       <div class="r-verify">
         <h4>${tr("Verify it yourself", "Verifícalo tú mismo")}</h4>
@@ -664,8 +719,8 @@ function setupMail(i: Invoice, issuer: Party | null, payments: Payment[]): void 
     `${tr("Hi", "Hola")} ${i.client.name},`,
     "",
     owed
-      ? tr(`Here is invoice ${name} (${i.reference}) for ${fmt(i.amount)}.`, `Te comparto la factura ${name} (${i.reference}) por ${fmt(i.amount)}.`)
-      : tr(`Here is the payment receipt ${name} (${i.reference}) for ${fmt(i.paid)}. Thank you!`, `Te comparto el comprobante de pago ${name} (${i.reference}) por ${fmt(i.paid)}. ¡Gracias!`),
+      ? tr(`Here is invoice ${name} (${i.reference}) for ${fmt(i.amount, i.unit)}.`, `Te comparto la factura ${name} (${i.reference}) por ${fmt(i.amount, i.unit)}.`)
+      : tr(`Here is the payment receipt ${name} (${i.reference}) for ${fmt(i.paid, i.unit)}. Thank you!`, `Te comparto el comprobante de pago ${name} (${i.reference}) por ${fmt(i.paid, i.unit)}. ¡Gracias!`),
     owed ? `${tr("You can pay it from any wallet here", "Puedes pagarla desde cualquier wallet aquí")}: ${payLink(i.id)}` : "",
     `${tr("See it online", "Velo en línea")}: ${receiptUrl(i.id)}`,
     "",

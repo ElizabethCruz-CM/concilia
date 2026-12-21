@@ -70,6 +70,7 @@ fn new_invoice(env: &Env, s: &Setup, amount: i128) -> u64 {
         &String::from_str(env, "F-001"),
         &0,
         &public(env),
+        &s.token.address,
     )
 }
 
@@ -149,7 +150,7 @@ fn reconcile_forwards_a_muxed_deposit() {
     s.token.transfer(&s.customer, &deposit_address, &800);
     assert_eq!(s.token.balance(&s.contract), 800);
 
-    s.client.reconcile(&id, &800, &r(&env, 1));
+    s.client.reconcile(&id, &800, &r(&env, 1), &s.token.address);
 
     let inv = s.client.get_invoice(&id);
     assert_eq!(inv.status, Status::Paid);
@@ -164,7 +165,7 @@ fn reconcile_flags_overpayment() {
     let id = new_invoice(&env, &s, 800);
     s.minter.mint(&s.contract, &900);
 
-    s.client.reconcile(&id, &900, &r(&env, 1));
+    s.client.reconcile(&id, &900, &r(&env, 1), &s.token.address);
 
     let inv = s.client.get_invoice(&id);
     assert_eq!(inv.status, Status::Overpaid);
@@ -177,7 +178,9 @@ fn reconcile_cannot_invent_money() {
     let s = setup(&env);
     let id = new_invoice(&env, &s, 800);
 
-    let res = s.client.try_reconcile(&id, &800, &r(&env, 1));
+    let res = s
+        .client
+        .try_reconcile(&id, &800, &r(&env, 1), &s.token.address);
     assert_eq!(res, Err(Ok(Error::NotEnoughUnreconciledFunds)));
 }
 
@@ -193,13 +196,14 @@ fn same_deposit_cannot_be_reconciled_twice() {
     s.token
         .transfer(&s.customer, &MuxedAddress::new(s.contract.clone(), b), &300);
 
-    s.client.reconcile(&a, &300, &r(&env, 7));
+    s.client.reconcile(&a, &300, &r(&env, 7), &s.token.address);
     assert!(s.client.is_reconciled(&r(&env, 7)));
     assert_eq!(
-        s.client.try_reconcile(&b, &300, &r(&env, 7)),
+        s.client
+            .try_reconcile(&b, &300, &r(&env, 7), &s.token.address),
         Err(Ok(Error::AlreadyReconciled))
     );
-    s.client.reconcile(&b, &300, &r(&env, 8));
+    s.client.reconcile(&b, &300, &r(&env, 8), &s.token.address);
     assert_eq!(s.client.get_invoice(&b).status, Status::Paid);
 }
 
@@ -260,19 +264,21 @@ fn invoices_need_a_profile_and_a_valid_client() {
     let s = setup(&env);
     let stranger = Address::generate(&env);
     let f9 = String::from_str(&env, "F-9");
-    let no_profile = s
-        .client
-        .try_create_invoice(&stranger, &100, &f9, &0, &public(&env));
+    let no_profile =
+        s.client
+            .try_create_invoice(&stranger, &100, &f9, &0, &public(&env), &s.token.address);
     assert_eq!(no_profile, Err(Ok(Error::ProfileRequired)));
 
     let bad = party(&env, "Cliente", "123", "616", "53100");
-    let bad_client = s
-        .client
-        .try_create_invoice(&s.merchant, &100, &f9, &0, &bad);
+    let bad_client =
+        s.client
+            .try_create_invoice(&s.merchant, &100, &f9, &0, &bad, &s.token.address);
     assert_eq!(bad_client, Err(Ok(Error::InvalidClient)));
 
     let abroad = party(&env, "Client abroad", "XEXX010101000", "616", "53100");
-    let id = s.client.create_invoice(&s.merchant, &100, &f9, &0, &abroad);
+    let id = s
+        .client
+        .create_invoice(&s.merchant, &100, &f9, &0, &abroad, &s.token.address);
     assert_eq!(s.client.get_invoice(&id).client, abroad);
 }
 
@@ -287,7 +293,7 @@ fn payments_history_records_each_method() {
         &MuxedAddress::new(s.contract.clone(), id),
         &600,
     );
-    s.client.reconcile(&id, &600, &r(&env, 3));
+    s.client.reconcile(&id, &600, &r(&env, 3), &s.token.address);
 
     let payments = s.client.get_payments(&id);
     assert_eq!(payments.len(), 2);
@@ -297,3 +303,46 @@ fn payments_history_records_each_method() {
     assert_eq!(s.client.get_invoice(&id).status, Status::Paid);
 }
 
+#[test]
+fn invoices_in_another_currency() {
+    let env = Env::default();
+    let s = setup(&env);
+    let usdc_sac = env.register_stellar_asset_contract_v2(Address::generate(&env));
+    let usdc = TokenClient::new(&env, &usdc_sac.address());
+    StellarAssetClient::new(&env, &usdc.address).mint(&s.customer, &5_000);
+    let f = String::from_str(&env, "USD-1");
+
+    // Not accepted until the admin adds it.
+    let res =
+        s.client
+            .try_create_invoice(&s.merchant, &1_000, &f, &0, &public(&env), &usdc.address);
+    assert_eq!(res, Err(Ok(Error::TokenNotAccepted)));
+    s.client.add_token(&usdc.address);
+    assert_eq!(s.client.tokens().len(), 2);
+
+    let id = s
+        .client
+        .create_invoice(&s.merchant, &1_000, &f, &0, &public(&env), &usdc.address);
+    assert_eq!(s.client.get_invoice_token(&id), usdc.address);
+    let old = new_invoice(&env, &s, 100);
+    assert_eq!(s.client.get_invoice_token(&old), s.token.address);
+
+    // Direct payment moves USDC, not the base token.
+    s.client.pay(&s.customer, &id, &400);
+    assert_eq!(usdc.balance(&s.merchant), 400);
+    assert_eq!(s.token.balance(&s.merchant), 0);
+
+    // A deposit must be reconciled in the invoice's own currency.
+    usdc.transfer(
+        &s.customer,
+        &MuxedAddress::new(s.contract.clone(), id),
+        &600,
+    );
+    let wrong = s
+        .client
+        .try_reconcile(&id, &600, &r(&env, 9), &s.token.address);
+    assert_eq!(wrong, Err(Ok(Error::TokenMismatch)));
+    s.client.reconcile(&id, &600, &r(&env, 9), &usdc.address);
+    assert_eq!(usdc.balance(&s.merchant), 1_000);
+    assert_eq!(s.client.get_invoice(&id).status, Status::Paid);
+}

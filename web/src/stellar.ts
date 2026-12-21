@@ -1,12 +1,17 @@
 import {
-  Address, BASE_FEE, Contract, contract, nativeToScVal, rpc, scValToNative, StrKey, TransactionBuilder, xdr,
+  Address, Asset, BASE_FEE, Contract, contract, Horizon, nativeToScVal, Operation, rpc, scValToNative, StrKey,
+  TransactionBuilder, xdr,
 } from "@stellar/stellar-sdk";
 import * as freighter from "@stellar/freighter-api";
-import { CONTRACT_ID, NETWORK_PASSPHRASE, RPC_URL, TOKEN_ID } from "./config";
+import { CONTRACT_ID, NETWORK_PASSPHRASE, RPC_URL, TOKEN_ID, USDC_ID, USDC_ISSUER } from "./config";
 
 export { CONTRACT_ID, RPC_URL };
 export const NETWORK = NETWORK_PASSPHRASE;
 export const UNIT = "XLM";
+export type Currency = "USDC" | "XLM";
+export const TOKENS: Record<Currency, string> = { USDC: USDC_ID, XLM: TOKEN_ID };
+export const unitOf = (token: string): Currency => (token === USDC_ID ? "USDC" : "XLM");
+const HORIZON = "https://horizon-testnet.stellar.org";
 export const DECIMALS = 7n;
 export const EXPLORER = `https://stellar.expert/explorer/testnet/contract/${CONTRACT_ID}`;
 
@@ -22,6 +27,8 @@ export interface Invoice {
   created_at: bigint;
   status: Status;
   client: Party;
+  token: string;
+  unit: Currency;
 }
 
 // Fiscal data as a CFDI 4.0 needs it (emisor or receptor).
@@ -134,7 +141,12 @@ const statusOf = (s: any): Status => (typeof s === "string" ? s : s?.tag ?? "Pen
 
 export async function getInvoice(id: bigint | number): Promise<Invoice> {
   const c = await readClient();
-  const v = unwrap((await c.get_invoice({ invoice_id: BigInt(id) })).result);
+  const [r, t] = await Promise.all([
+    c.get_invoice({ invoice_id: BigInt(id) }),
+    c.get_invoice_token ? c.get_invoice_token({ invoice_id: BigInt(id) }) : null,
+  ]);
+  const v = unwrap(r.result);
+  const token = t ? String(unwrap(t.result)) : TOKEN_ID;
   return {
     id: BigInt(v.id),
     merchant: String(v.merchant),
@@ -145,6 +157,8 @@ export async function getInvoice(id: bigint | number): Promise<Invoice> {
     created_at: BigInt(v.created_at),
     status: statusOf(v.status),
     client: partyOf(v.client),
+    token,
+    unit: unitOf(token),
   };
 }
 
@@ -236,19 +250,19 @@ async function send(method: string, args: Record<string, unknown>): Promise<unkn
   return unwrap(res.result);
 }
 
-export const createInvoice = (amount: bigint, reference: string, dueDate: bigint, client: Party) =>
-  send("create_invoice", { merchant: wallet, amount, reference, due_date: dueDate, client });
+export const createInvoice = (amount: bigint, reference: string, dueDate: bigint, client: Party, unit: Currency) =>
+  send("create_invoice", { merchant: wallet, amount, reference, due_date: dueDate, client, token: TOKENS[unit] });
 export const payInvoice = (id: bigint, amount: bigint) =>
   send("pay", { payer: wallet, invoice_id: id, amount });
 export const cancelInvoice = (id: bigint) => send("cancel", { invoice_id: id });
 
 // Pays like any outside wallet would: a plain token transfer to the invoice's
 // own W... address. The contract is not called; the reconciler picks it up.
-export async function payToDepositAddress(id: bigint, amount: bigint): Promise<void> {
+export async function payToDepositAddress(id: bigint, amount: bigint, token = TOKEN_ID): Promise<void> {
   if (!wallet) throw new Error("no wallet");
   const server = new rpc.Server(RPC_URL);
   const account = await server.getAccount(wallet);
-  const op = new Contract(TOKEN_ID).call(
+  const op = new Contract(token).call(
     "transfer",
     new Address(wallet).toScVal(),
     Address.fromString(depositAddress(id)).toScVal(),
@@ -281,6 +295,49 @@ export async function reconcileNow(): Promise<ReconcileResult | null> {
   } catch {
     return null;
   }
+}
+
+// ---------- USDC (a classic Stellar asset: accounts need a trustline) ----------
+const usdcAsset = () => new Asset("USDC", USDC_ISSUER);
+
+export interface UsdcState { trust: boolean; balance: bigint }
+
+export async function usdcState(account = wallet): Promise<UsdcState> {
+  if (!account) return { trust: false, balance: 0n };
+  const r = await fetch(`${HORIZON}/accounts/${account}`);
+  if (!r.ok) return { trust: false, balance: 0n };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const b = ((await r.json()).balances as any[]).find((x) => x.asset_code === "USDC" && x.asset_issuer === USDC_ISSUER);
+  return b ? { trust: true, balance: toUnits(String(b.balance)) } : { trust: false, balance: 0n };
+}
+
+async function submitClassic(ops: xdr.Operation[]): Promise<void> {
+  const horizon = new Horizon.Server(HORIZON);
+  const account = await horizon.loadAccount(wallet!);
+  const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: NETWORK });
+  ops.forEach((op) => tx.addOperation(op));
+  const { signedTxXdr } = await signTransaction(tx.setTimeout(120).build().toXDR());
+  await horizon.submitTransaction(TransactionBuilder.fromXDR(signedTxXdr, NETWORK));
+}
+
+// Lets the wallet hold USDC (a one-time "trustline" the network asks for).
+export const enableUsdc = () => submitClassic([Operation.changeTrust({ asset: usdcAsset() })]);
+
+// Test USDC: swaps test XLM for USDC on the testnet exchange.
+export async function getTestUsdc(usdc = "10"): Promise<void> {
+  const state = await usdcState();
+  const ops: xdr.Operation[] = state.trust ? [] : [Operation.changeTrust({ asset: usdcAsset() })];
+  const r = await fetch(`${HORIZON}/paths/strict-receive?source_assets=native&destination_asset_type=credit_alphanum4&destination_asset_code=USDC&destination_asset_issuer=${USDC_ISSUER}&destination_amount=${usdc}`);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const path = r.ok ? ((await r.json())._embedded?.records?.[0] as any) : null;
+  if (!path) throw new Error("NO_USDC_MARKET");
+  const sendMax = (Number(path.source_amount) * 1.05).toFixed(7);
+  ops.push(Operation.pathPaymentStrictReceive({
+    sendAsset: Asset.native(), sendMax, destination: wallet!, destAsset: usdcAsset(), destAmount: usdc,
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    path: (path.path as any[]).map((a) => (a.asset_type === "native" ? Asset.native() : new Asset(a.asset_code, a.asset_issuer))),
+  }));
+  await submitClassic(ops);
 }
 
 export async function fundWithFriendbot(): Promise<void> {

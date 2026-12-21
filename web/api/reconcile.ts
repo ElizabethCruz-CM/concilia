@@ -12,11 +12,14 @@ export const RPC_URL = "https://soroban-testnet.stellar.org";
 export const NETWORK_PASSPHRASE = "Test SDF Network ; September 2015";
 // Invoices are paid in native XLM on testnet; this is its Stellar Asset Contract.
 export const TOKEN_ID = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
+// Circle's USDC on testnet (issuer GBBD47IF…LLFLA5) and its Stellar Asset Contract.
+export const USDC_ISSUER = "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5";
+export const USDC_ID = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA";
 
 const LOOKBACK_LEDGERS = 17_280 * 2; // about two days
 const WINDOW = 5_000; // RPC scans a limited ledger range per request
 
-type Deposit = { ref: Buffer; invoice: bigint; amount: bigint };
+type Deposit = { ref: Buffer; invoice: bigint; amount: bigint; token: string };
 const toBuffer = (u: Uint8Array) => Buffer.from(u);
 
 async function findDeposits(server: rpc.Server): Promise<Deposit[]> {
@@ -27,7 +30,7 @@ async function findDeposits(server: rpc.Server): Promise<Deposit[]> {
     new Address(CONTRACT_ID).toScVal().toXDR("base64"),
     "*",
   ]];
-  const filters: rpc.Api.EventFilter[] = [{ type: "contract", contractIds: [TOKEN_ID], topics }];
+  const filters: rpc.Api.EventFilter[] = [{ type: "contract", contractIds: [TOKEN_ID, USDC_ID], topics }];
   const deposits: Deposit[] = [];
   const seen = new Set<string>();
   const collect = (events: rpc.Api.EventResponse[]) => {
@@ -38,7 +41,8 @@ async function findDeposits(server: rpc.Server): Promise<Deposit[]> {
       // A muxed destination puts {amount, to_muxed_id} in the event data.
       const id = data && typeof data === "object" ? data.to_muxed_id : undefined;
       if (typeof id === "bigint" || typeof id === "number") {
-        deposits.push({ ref: toBuffer(hash(Buffer.from(ev.id))), invoice: BigInt(id), amount: BigInt(data.amount) });
+        // The token is the asset contract that emitted the event.
+        deposits.push({ ref: toBuffer(hash(Buffer.from(ev.id))), invoice: BigInt(id), amount: BigInt(data.amount), token: ev.contractId?.contractId() ?? "" });
       }
     }
   };
@@ -75,7 +79,7 @@ async function run() {
     const done = (await client.is_reconciled({ payment_ref: d.ref })).result;
     if (done) continue;
     try {
-      const tx = await client.reconcile({ invoice_id: d.invoice, amount: d.amount, payment_ref: d.ref });
+      const tx = await client.reconcile({ invoice_id: d.invoice, amount: d.amount, payment_ref: d.ref, token: d.token });
       await tx.signAndSend();
       reconciled.push({ invoice: d.invoice.toString(), amount: d.amount.toString() });
     } catch (e) {

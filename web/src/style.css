@@ -362,3 +362,14 @@ a.btn.back:active { transform: translateY(2px); box-shadow: 0 1px 0 #c80066; }
 .r-pay span { font-weight: 800; color: var(--azul); }
 .r-pay a { font-family: ui-monospace, monospace; word-break: break-all; }
 .actions .mail:hover { border-color: var(--azul); color: var(--azul); }
+
+/* Currencies */
+.amt-row { display: grid; grid-template-columns: 1fr 150px; gap: 10px; align-items: end; }
+.fund-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.fund-row .btn { font-size: .82rem; padding: 10px 8px; }
+.stat-extra { display: block; font-weight: 800; font-size: .8rem; opacity: .85; margin-top: 2px; }
+.need-usdc {
+  display: grid; gap: 6px; justify-items: center; text-align: center; margin: 14px 0 4px;
+  padding: 12px 14px; border-radius: 16px; background: #eaf2fb; border: 2px dashed var(--azul); font-size: .9rem;
+}
+.need-usdc b { color: var(--azul); }
