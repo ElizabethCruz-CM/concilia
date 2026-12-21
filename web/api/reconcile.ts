@@ -18,6 +18,10 @@ export const USDC_ID = "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA
 
 const LOOKBACK_LEDGERS = 17_280 * 2; // about two days
 const WINDOW = 5_000; // RPC scans a limited ledger range per request
+// Anti-abuse: each reconcile costs the operator a fee, so dust deposits are
+// ignored and each run reconciles a bounded number of deposits.
+const MIN_DEPOSIT = 100_000n; // 0.01 XLM / USDC (7 decimals)
+const MAX_PER_RUN = 20;
 
 type Deposit = { ref: Buffer; invoice: bigint; amount: bigint; token: string };
 const toBuffer = (u: Uint8Array) => Buffer.from(u);
@@ -75,9 +79,13 @@ async function run() {
   const deposits = await findDeposits(server);
   const reconciled: { invoice: string; amount: string }[] = [];
   const skipped: { invoice: string; reason: string }[] = [];
+  let sent = 0;
   for (const d of deposits) {
+    if (d.amount < MIN_DEPOSIT) continue;
+    if (sent >= MAX_PER_RUN) break;
     const done = (await client.is_reconciled({ payment_ref: d.ref })).result;
     if (done) continue;
+    sent++;
     try {
       const tx = await client.reconcile({ invoice_id: d.invoice, amount: d.amount, payment_ref: d.ref, token: d.token });
       await tx.signAndSend();

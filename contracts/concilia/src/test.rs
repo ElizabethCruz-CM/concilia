@@ -346,3 +346,43 @@ fn invoices_in_another_currency() {
     assert_eq!(usdc.balance(&s.merchant), 1_000);
     assert_eq!(s.client.get_invoice(&id).status, Status::Paid);
 }
+
+#[test]
+fn owner_role_is_separate_from_the_operator() {
+    use soroban_sdk::testutils::Address as _;
+    let env = Env::default();
+    let s = setup(&env);
+    let admin = s.client.admin();
+    assert_eq!(s.client.owner(), admin);
+
+    let owner = Address::generate(&env);
+    s.client.set_owner(&owner);
+    assert_eq!(s.client.owner(), owner);
+    assert_eq!(s.client.admin(), admin);
+
+    // Adding a currency now needs the owner's signature, not the operator's.
+    let tok = env
+        .register_stellar_asset_contract_v2(Address::generate(&env))
+        .address();
+    s.client.add_token(&tok);
+    let auths = env.auths();
+    assert_eq!(auths.len(), 1);
+    assert_eq!(auths[0].0, owner);
+}
+
+#[test]
+fn reference_length_is_limited() {
+    let env = Env::default();
+    let s = setup(&env);
+    let long = String::from_str(&env, &"x".repeat(65));
+    let empty = String::from_str(&env, "");
+    for r in [long, empty] {
+        let res =
+            s.client
+                .try_create_invoice(&s.merchant, &100, &r, &0, &public(&env), &s.token.address);
+        assert_eq!(res, Err(Ok(Error::InvalidReference)));
+    }
+    let ok = String::from_str(&env, &"x".repeat(64));
+    s.client
+        .create_invoice(&s.merchant, &100, &ok, &0, &public(&env), &s.token.address);
+}

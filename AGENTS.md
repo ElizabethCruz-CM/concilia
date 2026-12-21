@@ -5,7 +5,7 @@ Concilia gives every invoice its own deposit address (a muxed contract address, 
 ## Layout
 
 - `contracts/concilia/src/lib.rs`: the contract (`#![no_std]`): profiles, invoices, payments, reconciliation, currencies, upgrade
-- `contracts/concilia/src/test.rs`: host-side unit tests (15)
+- `contracts/concilia/src/test.rs`: host-side unit tests (17)
 - `web/`: TypeScript + Vite web app
   - `src/config.ts`: contract ID, RPC, network, token IDs (XLM and USDC)
   - `src/stellar.ts`: contract client, wallet, USDC trustline and test USDC helpers
@@ -22,7 +22,7 @@ stellar contract build     # WASM in target/wasm32v1-none/release/concilia.wasm
 
 Use `stellar contract build`, not `cargo build --target wasm32v1-none`. Rust 1.84+ with the `wasm32v1-none` target is required.
 
-Deploy, add USDC and upgrade: see "Run it" in `README.md`. The live testnet contract is `CBROFT2O2ZAY5JJYZS5TWKK52ZVING5EUXBZVAJ2FCZ2Z2IGUB7DJGTR`; changes to it go through `upgrade`, which keeps all stored invoices, so storage types must stay compatible.
+Deploy, add USDC and upgrade: see "Run it" in `README.md`. The live testnet contract is `CBROFT2O2ZAY5JJYZS5TWKK52ZVING5EUXBZVAJ2FCZ2Z2IGUB7DJGTR`; changes to it go through `upgrade` (signed by the owner key, not the reconciler's operator key), which keeps all stored invoices, so storage types must stay compatible.
 
 ## Web app
 

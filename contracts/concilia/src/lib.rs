@@ -22,6 +22,8 @@ use soroban_sdk::{
 
 const DAY_IN_LEDGERS: u32 = 17_280;
 const TTL_BUMP: u32 = 30 * DAY_IN_LEDGERS;
+/// Longest invoice reference, in bytes.
+const MAX_REFERENCE: u32 = 64;
 const TTL_THRESHOLD: u32 = TTL_BUMP - DAY_IN_LEDGERS;
 
 #[contracttype]
@@ -94,6 +96,8 @@ pub enum DataKey {
     InvoiceToken(u64),
     /// Extra accepted currencies (besides the base token).
     Tokens,
+    /// Who may upgrade the contract and add currencies. Missing means the admin.
+    Owner,
 }
 
 #[contracterror]
@@ -112,6 +116,7 @@ pub enum Error {
     InvalidClient = 10,
     TokenNotAccepted = 11,
     TokenMismatch = 12,
+    InvalidReference = 13,
 }
 
 #[contractevent]
@@ -197,6 +202,9 @@ impl Concilia {
         }
         if amount <= 0 {
             return Err(Error::InvalidAmount);
+        }
+        if reference.len() == 0 || reference.len() > MAX_REFERENCE {
+            return Err(Error::InvalidReference);
         }
         if !env
             .storage()
@@ -349,9 +357,9 @@ impl Concilia {
             .unwrap_or(Vec::new(&env))
     }
 
-    /// The admin installs new contract code; invoices and profiles are kept.
+    /// The owner installs new contract code; invoices and profiles are kept.
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) {
-        admin(&env).require_auth();
+        owner(&env).require_auth();
         env.deployer()
             .update_current_contract(ContractExecutable::Wasm(new_wasm_hash));
     }
@@ -375,7 +383,7 @@ impl Concilia {
 
     /// The admin accepts one more currency (a Stellar asset contract).
     pub fn add_token(env: Env, token: Address) {
-        admin(&env).require_auth();
+        owner(&env).require_auth();
         if accepts(&env, &token) {
             return;
         }
@@ -394,6 +402,26 @@ impl Concilia {
     pub fn admin(env: Env) -> Address {
         admin(&env)
     }
+
+    /// Hands over the owner role (upgrades and currencies) to another key, so
+    /// the operator key that runs the reconciler on a server cannot change the
+    /// contract's code. Signed by the current owner.
+    pub fn set_owner(env: Env, new_owner: Address) {
+        owner(&env).require_auth();
+        env.storage().instance().set(&DataKey::Owner, &new_owner);
+        bump_instance(&env);
+    }
+
+    pub fn owner(env: Env) -> Address {
+        owner(&env)
+    }
+}
+
+fn owner(env: &Env) -> Address {
+    env.storage()
+        .instance()
+        .get(&DataKey::Owner)
+        .unwrap_or_else(|| admin(env))
 }
 
 fn admin(env: &Env) -> Address {

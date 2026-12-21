@@ -96,6 +96,8 @@ Every step below is a real transaction on the live contract (click to open it in
 | Invoice #3 (2.50 USDC): deposit to its W… address reconciled | [`eae24e38…`](https://stellar.expert/explorer/testnet/tx/eae24e3821cefa784908924ee5e0709b534a30acc8e413930f7317871ec68279) |
 | Invoice #4 (3 USDC) created from the web app | [`b1d01eda…`](https://stellar.expert/explorer/testnet/tx/b1d01eda8dae374b15b00a210625729e4b570ea021e8af3b73113b94cc8da63a) |
 | Invoice #4: paid to its W… address from the app, reconciled | [`7a2dac02…`](https://stellar.expert/explorer/testnet/tx/7a2dac027a4f3c1dadd7c429b7fe122749614589660944b9881cd9a5464c7c56) |
+| **Security upgrade**: owner role, reference limit (signed by the operator, the last time it can) | [`1d5c82fc…`](https://stellar.expert/explorer/testnet/tx/1d5c82fc0d316e563228bd0f84a2ec802acbdf011313395cd844e9f996f3dad1) |
+| Owner role moved off the server key (`set_owner`) | [`8dc9bb1a…`](https://stellar.expert/explorer/testnet/tx/8dc9bb1a7156dbab39d653c1ff15428ca2fe984f6f2c075bf213aaf3c2ff2adb) |
 
 The contract's full history: [Stellar Expert](https://stellar.expert/explorer/testnet/contract/CBROFT2O2ZAY5JJYZS5TWKK52ZVING5EUXBZVAJ2FCZ2Z2IGUB7DJGTR).
 
@@ -113,17 +115,43 @@ The contract's full history: [Stellar Expert](https://stellar.expert/explorer/te
 - **Client emails** live only in the browser where they were typed.
 - Wallet support: **Varial (Freighter)**.
 
+## Security
+
+**Roles.** Two keys with separate powers:
+
+- **Operator** (`admin`): runs the reconciler on the server and can only call `reconcile`. Its key lives in Vercel.
+- **Owner** (`set_owner`): the only one who can `upgrade` the code and `add_token`. Its key is **not** on any server, so a leaked operator key cannot change the contract.
+
+**What the contract enforces**
+
+- Every state change needs the right signature (`require_auth`): the business for its profile, invoices and cancellations, the payer for payments, the operator for reconciliations and the owner for upgrades and currencies.
+- `reconcile` cannot move more than the contract holds, cannot reuse a deposit reference and only accepts the invoice's own currency.
+- Direct payments go payer → business; the contract never holds them. Overpayments by direct pay are rejected.
+- Inputs are validated on-chain: amounts > 0, RFC format, tax regime and ZIP code, name and reference length.
+- Typed errors (`#[contracterror]`), no `panic!` paths for user input.
+
+**What the reconciler and app do**
+
+- The reconciler only reads `transfer` events emitted by the XLM and USDC asset contracts, so other contracts cannot fake deposits. Dust deposits (< 0.01) are ignored and each run reconciles at most 20 deposits, so nobody can drain the operator's fees.
+- Everything read from the chain is HTML-escaped before it is shown; the Excel report writes text as text (no formula injection) and the XML escapes every value.
+- No secrets in the repo or its history; `ADMIN_SECRET` only exists as a Vercel environment variable (`web/.env.example` documents it, empty). `npm audit`: 0 vulnerabilities (`semver` pinned to the fixed 7.8.6).
+
+**Trust assumptions (known limits)**
+
+- The operator decides which invoice a deposit belongs to (from its `to_muxed_id`); it cannot create money, but a malicious operator could credit an unreconciled deposit to the wrong invoice. Moving this check fully on-chain is on the roadmap.
+- Business names and RFCs are self-declared; Concilia does not verify them with the SAT. The pay page always shows the business's Stellar address.
+
 ## Contract API
 
 | Function | Who signs | What it does |
 | --- | --- | --- |
 | `__constructor(admin, token)` | deployer | Sets the reconciler operator and the base token |
 | `set_profile(merchant, profile)` | business | Saves its fiscal data (name, RFC, regime, ZIP) |
-| `create_invoice(merchant, amount, reference, due_date, client, token) → u64` | business | Creates an invoice for a client in an accepted currency; its id is also its mux id |
+| `create_invoice(merchant, amount, reference, due_date, client, token) → u64` | business | Creates an invoice for a client in an accepted currency (reference up to 64 bytes); its id is also its mux id |
 | `pay(payer, invoice_id, amount)` | payer | Pays (part of) an invoice in its currency; rejects overpayment |
 | `reconcile(invoice_id, amount, payment_ref, token)` | admin | Records a W… deposit once and forwards it to the business |
 | `cancel(invoice_id)` | business | Cancels an invoice with no payments |
-| `add_token(token)` | admin | Accepts one more currency (a Stellar asset contract) |
+| `add_token(token)` | owner | Accepts one more currency (a Stellar asset contract) |
 | `tokens() → Vec<Address>` | — | Accepted currencies |
 | `get_invoice(invoice_id) → Invoice` | — | Reads an invoice |
 | `get_invoice_token(invoice_id) → Address` | — | Currency of an invoice |
@@ -131,7 +159,9 @@ The contract's full history: [Stellar Expert](https://stellar.expert/explorer/te
 | `get_profile(merchant) → Option<Party>` | — | Reads a business profile |
 | `is_reconciled(payment_ref) → bool` | — | Whether a deposit was already counted |
 | `invoice_count() → u64` | — | Number of invoices |
-| `upgrade(new_wasm_hash)` | admin | Upgrades the contract code, keeping all data |
+| `upgrade(new_wasm_hash)` | owner | Upgrades the contract code, keeping all data |
+| `set_owner(new_owner)` | owner | Hands the owner role to another key (by default the owner is the admin) |
+| `owner() → Address` / `admin() → Address` | — | Current owner and operator |
 
 Events (typed `#[contractevent]`): `InvoiceCreated`, `InvoicePaid`, `DepositReconciled`, `InvoiceCancelled`.
 
@@ -151,13 +181,15 @@ Events (typed `#[contractevent]`): `InvoiceCreated`, `InvoicePaid`, `DepositReco
 ### Contract
 
 ```bash
-cargo test                  # 15 tests
+cargo test                  # 17 tests
 stellar contract build
 stellar keys generate me --network testnet --fund
 stellar contract deploy --wasm target/wasm32v1-none/release/concilia.wasm \
   --source me --network testnet --alias concilia \
   -- --admin me --token $(stellar contract id asset --asset native --network testnet)
-# accept testnet USDC as a second currency
+# optional: move upgrades and currencies to a cold owner key (signed by the current owner, the admin)
+# stellar contract invoke --id concilia --source me --network testnet -- set_owner --new_owner <cold-key>
+# accept testnet USDC as a second currency (signed by the owner)
 stellar contract invoke --id concilia --source me --network testnet -- \
   add_token --token $(stellar contract id asset --asset USDC:GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5 --network testnet)
 ```
@@ -195,7 +227,7 @@ npx vercel dev         # app + /api/reconcile
 
 ## Tests
 
-`contracts/concilia/src/test.rs` (15 tests) covers: increasing ids, full and partial payments, rejected direct overpayment, closed invoices, reconciling a muxed deposit, flagged overpayment on reconcile, **reconcile cannot invent money**, cancel rules, unknown invoices, **a real muxed transfer reconciled end to end**, **the same deposit cannot be reconciled twice**, profile and client RFC validation, payment history, and **invoices in a second currency** (not accepted until added, paid directly, deposit in the wrong currency rejected).
+`contracts/concilia/src/test.rs` (17 tests) covers: increasing ids, full and partial payments, rejected direct overpayment, closed invoices, reconciling a muxed deposit, flagged overpayment on reconcile, **reconcile cannot invent money**, cancel rules, unknown invoices, **a real muxed transfer reconciled end to end**, **the same deposit cannot be reconciled twice**, profile and client RFC validation, payment history, **invoices in a second currency** (not accepted until added, paid directly, deposit in the wrong currency rejected), **the owner role separate from the operator**, and the reference length limit.
 
 Verified on testnet: an XLM invoice and a **USDC invoice paid to their W… addresses from outside the app and marked Paid by the reconciler**, after upgrading the live contract.
 
