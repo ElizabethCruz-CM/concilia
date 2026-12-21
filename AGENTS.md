@@ -1,58 +1,42 @@
-# Agent instructions
+# Agent instructions: Concilia
 
-This is a Stellar smart-contract workspace (Soroban). Each contract is a workspace member under `contracts/<name>/`.
+Concilia gives every invoice its own deposit address (a muxed contract address, CAP-84) inside one Soroban contract, and reconciles payments automatically. See `README.md` for the full picture.
 
 ## Layout
 
-- `Cargo.toml` — workspace root; contract crates inherit `soroban-sdk` from here
-- `contracts/<name>/src/lib.rs` — contract implementation (`#![no_std]`)
-- `contracts/<name>/src/test.rs` — host-side unit tests
+- `contracts/concilia/src/lib.rs`: the contract (`#![no_std]`): profiles, invoices, payments, reconciliation, currencies, upgrade
+- `contracts/concilia/src/test.rs`: host-side unit tests (15)
+- `web/`: TypeScript + Vite web app
+  - `src/config.ts`: contract ID, RPC, network, token IDs (XLM and USDC)
+  - `src/stellar.ts`: contract client, wallet, USDC trustline and test USDC helpers
+  - `src/main.ts`: dashboard, invoice form, pay page, receipt page
+  - `src/report.ts`: Excel report, PDF and XML receipt
+  - `api/reconcile.ts`: the reconciler (Vercel serverless function); keep its copy of the config in sync with `src/config.ts`
 
-## Build
-
-From the workspace root:
-
-```sh
-stellar contract build
-```
-
-That compiles every `cdylib` member to WASM. Artifacts land in `target/wasm32v1-none/release/*.wasm`. Build one crate with `stellar contract build --package <name>`.
-
-Do not substitute this with `cargo build --target wasm32v1-none`. `stellar contract build` applies the flags and metadata the network expects.
-
-The `wasm32v1-none` Rust target must be installed (`rustup target add wasm32v1-none`). Rust 1.84 or newer is required for that target. Rust 1.82 and 1.83 cannot build contracts.
-
-## Test
-
-Host tests run with the normal Cargo test harness (not on-chain):
+## Contract
 
 ```sh
-cargo test
+cargo test                 # all tests
+stellar contract build     # WASM in target/wasm32v1-none/release/concilia.wasm
 ```
 
-A single crate: `cargo test -p <name>`.
+Use `stellar contract build`, not `cargo build --target wasm32v1-none`. Rust 1.84+ with the `wasm32v1-none` target is required.
 
-## Deploy and invoke
+Deploy, add USDC and upgrade: see "Run it" in `README.md`. The live testnet contract is `CBROFT2O2ZAY5JJYZS5TWKK52ZVING5EUXBZVAJ2FCZ2Z2IGUB7DJGTR`; changes to it go through `upgrade`, which keeps all stored invoices, so storage types must stay compatible.
 
-On testnet, after a successful build:
+## Web app
 
 ```sh
-stellar contract deploy \
-  --wasm target/wasm32v1-none/release/<name>.wasm \
-  --source-account <identity> \
-  --network testnet \
-  --alias <alias>
-
-stellar contract invoke \
-  --id <alias> \
-  --network testnet \
-  --source-account <identity> \
-  -- hello --to world
+cd web
+npm install
+npm run dev     # local app against the testnet contract
+npm run build   # tsc + vite build
 ```
 
-The sample `hello_world` contract exposes `hello(to: String) -> Vec<String>`. Replace that with your own functions; `stellar contract invoke --id <id> -- -h` prints the generated CLI for the deployed contract.
+The reconciler needs `ADMIN_SECRET` (see `web/.env.example`) and runs with `npx vercel dev` or on Vercel.
 
-## Further reading
+## Conventions
 
-- https://developers.stellar.org/docs/build/smart-contracts/overview
-- https://github.com/stellar/soroban-examples
+- Contract errors are typed (`#[contracterror]`) and returned as `Result`; events use `#[contractevent]`.
+- Client emails are kept only in the browser (`localStorage`), never on-chain.
+- UI text lives in English and Spanish (`src/i18n.ts` and the `tr(en, es)` helper).

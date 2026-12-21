@@ -98,7 +98,7 @@ document.querySelector<HTMLDivElement>("#root")!.innerHTML = `
       <a href="https://github.com/ElizabethCruz-CM/concilia" target="_blank" rel="noopener">GitHub</a>
       <a href="${EXPLORER}" target="_blank" rel="noopener" id="footContract"></a>
       <a href="https://developers.stellar.org/docs/build/guides/transactions/pooled-accounts-muxed-accounts-memos" target="_blank" rel="noopener" id="footMux"></a>
-      <a href="https://dorahacks.io/" target="_blank" rel="noopener">Stellar Hacks: Full Orbit</a>
+      <a href="https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail" target="_blank" rel="noopener">Stellar Hacks: Full Orbit</a>
     </nav>
     <p class="foot-copy">© 2026 Concilia · <span id="footVer"></span> 1.0.0</p>
     <p class="foot-made"><span id="footMade"></span> <span class="heart">♥</span> <span id="footBy"></span> <b>Elizabeth Cruz</b></p>

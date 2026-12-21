@@ -79,6 +79,40 @@ Everything on a blockchain is public. Business fiscal data lives on-chain becaus
 
 `Pending` → `Partial` → `Paid` · plus `Overpaid` (money arrived via W… above the amount) and `Cancelled` (only without payments).
 
+## Verify it on testnet
+
+Every step below is a real transaction on the live contract (click to open it in Stellar Expert):
+
+| What | Transaction |
+| --- | --- |
+| Contract deployed (base token: native XLM) | [`d7ab8c64…`](https://stellar.expert/explorer/testnet/tx/d7ab8c64ae6d0e9bb37f23626ea28be7c50a1970cd8b3b6cfc8dd0ff4eb08287) |
+| Business profile saved (RFC, regime, ZIP) | [`80b5fa02…`](https://stellar.expert/explorer/testnet/tx/80b5fa02b49d0bc112d88bb74975ac05402680fa2c4f8bc9326c31ca85943426) |
+| Invoice #1 created (7 XLM, *público en general*) | [`efa18015…`](https://stellar.expert/explorer/testnet/tx/efa18015246c2375c9fd59194fb44d7b7230864a3908f12d7ea99c1204522b20) |
+| Invoice #1: outside deposit to its W… address reconciled automatically | [`54b626e1…`](https://stellar.expert/explorer/testnet/tx/54b626e1dec8d00e424a7f09a8294fbca5f62d5deee1df06f5bfd9e0176bd98a) |
+| Invoice #2 created from the web app with the Varial wallet | [`97b1ff00…`](https://stellar.expert/explorer/testnet/tx/97b1ff00f89d679c1495391ff5ef46658de2d5c782ed9904b7e4672f6cda6645) |
+| Invoice #2 paid directly from the web app | [`c856a2fa…`](https://stellar.expert/explorer/testnet/tx/c856a2fa2b5cf182bf6d54be347f044a91066619bcfe651d25de44602b05ebf4) |
+| **Contract upgraded in place** (multi-currency), invoices kept | [`f3abd68d…`](https://stellar.expert/explorer/testnet/tx/f3abd68d7f1cd0b2068a90ca07beeacd78c70c31425455dd2161f97246b1d9ab) |
+| USDC accepted as a second currency (`add_token`) | [`2b3f84e1…`](https://stellar.expert/explorer/testnet/tx/2b3f84e1d6b5676012fe3cc2aa7f7ffad17a6cfc583b023607db6631add5829d) |
+| Invoice #3 (2.50 USDC): deposit to its W… address reconciled | [`eae24e38…`](https://stellar.expert/explorer/testnet/tx/eae24e3821cefa784908924ee5e0709b534a30acc8e413930f7317871ec68279) |
+| Invoice #4 (3 USDC) created from the web app | [`b1d01eda…`](https://stellar.expert/explorer/testnet/tx/b1d01eda8dae374b15b00a210625729e4b570ea021e8af3b73113b94cc8da63a) |
+| Invoice #4: paid to its W… address from the app, reconciled | [`7a2dac02…`](https://stellar.expert/explorer/testnet/tx/7a2dac027a4f3c1dadd7c429b7fe122749614589660944b9881cd9a5464c7c56) |
+
+The contract's full history: [Stellar Expert](https://stellar.expert/explorer/testnet/contract/CBROFT2O2ZAY5JJYZS5TWKK52ZVING5EUXBZVAJ2FCZ2Z2IGUB7DJGTR).
+
+## Status: what is real and what is not
+
+**Working now (testnet):** the contract, invoices in USDC and XLM, direct payments, payments from any wallet to the W… address, the automatic reconciler, business and client fiscal data, payment history, the Excel report, the PDF/XML receipts, email and WhatsApp sharing, and the in-place upgrade.
+
+**Honest limits:**
+
+- **Testnet only**, with test XLM and Circle's test USDC. Nothing here moves real money.
+- **No CFDI is stamped.** Concilia records and proves payments; stamping needs a PAC, which is on the roadmap. Receipts and XML say so.
+- **The reconciler is a trusted operator** (the contract admin). It cannot invent money or count a deposit twice, but it decides which invoice a deposit belongs to, from the deposit's own `to_muxed_id`.
+- The reconciler scans about the **last two days** of ledgers each time it runs, and transaction hashes in receipts are found while the RPC still keeps the events (about a week). The payments themselves stay recorded in the contract forever.
+- A deposit sent in the **wrong currency** is rejected and stays in the contract; refunds are not built yet.
+- **Client emails** live only in the browser where they were typed.
+- Wallet support: **Varial (Freighter)**.
+
 ## Contract API
 
 | Function | Who signs | What it does |
@@ -137,13 +171,27 @@ stellar contract invoke --id concilia --source me --network testnet -- \
 
 ### Web app
 
+**Quickest:** open the live app, https://concilia-kappa.vercel.app, with the **Varial (formerly Freighter)** wallet extension set to **Testnet**. The app has buttons to get test XLM and test USDC.
+
+**Locally**, against the deployed testnet contract (Node 20.19+ or 22.12+):
+
 ```bash
 cd web
 npm install
-npm run dev
+npm run dev          # app at http://localhost:5173
+npm run build        # type-check and production build
 ```
 
-The contract ID lives in `web/src/config.ts` (and `web/api/reconcile.ts`). The reconciler needs the `ADMIN_SECRET` environment variable (the admin key's secret) in Vercel. Use a wallet set to **Testnet**; the app has buttons to get test XLM and test USDC.
+That runs the whole app. The automatic reconciler (`web/api/reconcile.ts`) is a Vercel function, so `npm run dev` does not run it: deposits to W… addresses are reconciled by the deployed one, which watches the same contract. To run your own reconciler:
+
+```bash
+cp .env.example .env   # set ADMIN_SECRET to the secret key of YOUR contract's admin
+npx vercel dev         # app + /api/reconcile
+```
+
+`ADMIN_SECRET` is the only environment variable, and it is only needed by the reconciler. Never commit it.
+
+**With your own contract:** deploy it as above, then put its ID in `web/src/config.ts` and `web/api/reconcile.ts` (Vercel functions cannot import local files, so the config is copied there).
 
 ## Tests
 

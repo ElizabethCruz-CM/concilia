@@ -66,7 +66,6 @@ const en = {
   how3t: "Done",
   how3: "Payment is matched to the invoice automatically. Export for your accountant.",
   footer: "Stellar Protocol 30 · muxed contract addresses (CAP-84) · Testnet",
-  csvHead: ["Invoice", "Reference", "Merchant", "Amount", "Paid", "Balance", "Status", "Created", "Due", "Deposit address"],
 };
 
 const es: typeof en = {
@@ -135,11 +134,10 @@ const es: typeof en = {
   how3t: "Listo",
   how3: "El pago se liga a la factura solito. Exporta para tu contador.",
   footer: "Stellar Protocol 30 · direcciones muxed de contrato (CAP-84) · Testnet",
-  csvHead: ["Factura", "Referencia", "Comercio", "Monto", "Pagado", "Saldo", "Estado", "Creada", "Vence", "Dirección de depósito"],
 };
 
 const dict = { en, es };
-type Key = Exclude<keyof typeof en, "csvHead">;
+type Key = keyof typeof en;
 
 function initialLang(): Lang {
   try {
@@ -164,5 +162,4 @@ export function setLang(l: Lang): void {
 }
 
 export const t = (k: Key | string): string => (dict[lang] as Record<string, unknown>)[k] as string ?? k;
-export const csvHead = (): string[] => dict[lang].csvHead;
 export const locale = (): string => (lang === "es" ? "es-MX" : "en-US");
