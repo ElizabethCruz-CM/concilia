@@ -92,12 +92,27 @@ document.querySelector<HTMLDivElement>("#root")!.innerHTML = `
     <span id="hello" class="kicker hello" hidden></span>
   </header>
   <main id="app"></main>
-  <footer><span id="foot"></span> · <a href="${EXPLORER}" target="_blank" rel="noopener">Stellar Expert ↗</a></footer>
+  <footer class="site-foot">
+    <div class="foot-brand">${axolotl("mini")}<b>CONCILIA</b><small id="foot"></small></div>
+    <nav class="foot-links">
+      <a href="https://github.com/ElizabethCruz-CM/concilia" target="_blank" rel="noopener">GitHub</a>
+      <a href="${EXPLORER}" target="_blank" rel="noopener" id="footContract"></a>
+      <a href="https://developers.stellar.org/docs/build/guides/transactions/pooled-accounts-muxed-accounts-memos" target="_blank" rel="noopener" id="footMux"></a>
+      <a href="https://dorahacks.io/" target="_blank" rel="noopener">Stellar Hacks: Full Orbit</a>
+    </nav>
+    <p class="foot-copy">© 2026 Concilia · <span id="footVer"></span> 1.0.0</p>
+    <p class="foot-made"><span id="footMade"></span> <span class="heart">♥</span> <span id="footBy"></span> <b>Elizabeth Cruz</b></p>
+  </footer>
   <div id="toast"></div>`;
 
 function paintShell(): void {
   $("#tagline")!.textContent = t("tagline");
   $("#foot")!.textContent = t("footer");
+  $("#footContract")!.textContent = tr("Smart contract", "Contrato inteligente");
+  $("#footMux")!.textContent = tr("How W… addresses work", "Cómo funcionan las direcciones W…");
+  $("#footVer")!.textContent = tr("Version", "Versión");
+  $("#footMade")!.textContent = tr("Made with", "Hecho con");
+  $("#footBy")!.textContent = tr("by", "por");
   document.querySelectorAll<HTMLButtonElement>("[data-lang]").forEach((b) => b.classList.toggle("on", b.dataset.lang === lang));
   const c = $("#connect")!;
   c.textContent = wallet ? `✓ ${profile ? profile.name : short(wallet)}` : t("connect");

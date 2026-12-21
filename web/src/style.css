@@ -178,7 +178,32 @@ form input:focus { outline: none; border-color: var(--azul); box-shadow: 0 0 0 4
 .confetti { position: fixed; inset: 0; pointer-events: none; z-index: 30; overflow: hidden; }
 .confetti i { position: absolute; top: -12px; width: 10px; height: 14px; border-radius: 2px; animation: fall linear both; }
 @keyframes fall { to { transform: translate(var(--x), 105vh) rotate(var(--r)); } }
-footer { text-align: center; color: var(--gris); font-size: .85rem; padding: 26px; }
+footer.site-foot {
+  margin-top: 40px; padding: 44px 22px 30px; text-align: center; color: #e9e3f2; position: relative; overflow: hidden;
+  background: radial-gradient(1200px 400px at 10% 0%, #ff008033, transparent 60%),
+              radial-gradient(900px 400px at 100% 100%, #9ade1e33, transparent 60%),
+              linear-gradient(135deg, #24152f, #2b1840 55%, #12264a);
+}
+footer.site-foot::before {
+  content: ""; position: absolute; inset: 0 0 auto; height: 6px;
+  background: linear-gradient(90deg, var(--rosa) 0 25%, var(--amarillo) 0 50%, var(--azul) 0 75%, var(--verde) 0);
+}
+.foot-brand { display: grid; justify-items: center; gap: 4px; }
+.foot-brand .axo { width: 84px; animation: footswim 3.2s ease-in-out infinite; }
+@keyframes footswim { 0%, 100% { transform: translateY(0) rotate(-3deg); } 50% { transform: translateY(-6px) rotate(3deg); } }
+.foot-brand b { font: 800 2.2rem "Baloo 2", system-ui, sans-serif; letter-spacing: .28em; color: #fff; margin-right: -.28em; }
+.foot-brand small { font-size: .85rem; opacity: .8; }
+.foot-links {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 10px 28px; margin: 26px auto 0; padding: 16px 0;
+  max-width: 900px; border-top: 1px solid #ffffff22; border-bottom: 1px solid #ffffff22;
+}
+.foot-links a { color: #fff; text-decoration: none; font-weight: 800; font-size: .8rem; letter-spacing: .12em; text-transform: uppercase; transition: color .2s; }
+.foot-links a:hover { color: var(--verde); }
+.foot-copy { margin: 18px 0 6px; font-size: .85rem; opacity: .85; }
+.foot-made { margin: 0; font-size: .95rem; }
+.foot-made b { color: #fff; }
+.foot-made .heart { color: var(--rosa); display: inline-block; animation: beat 1.4s ease-in-out infinite; }
+@keyframes beat { 0%, 100% { transform: scale(1); } 15% { transform: scale(1.35); } 30% { transform: scale(1); } 45% { transform: scale(1.2); } }
 
 /* ---------- Ajolote (pixel art) ---------- */
 .axo { image-rendering: pixelated; overflow: visible; }
