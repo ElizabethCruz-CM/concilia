@@ -350,3 +350,15 @@ a.btn.back { display: inline-flex; align-items: center; gap: 6px; text-decoratio
 a.btn.back:hover { background: var(--rosa); color: #fff; transform: translateY(-2px); box-shadow: 0 6px 0 #c80066; }
 a.btn.back:active { transform: translateY(2px); box-shadow: 0 1px 0 #c80066; }
 .pay a.btn.back { margin-top: 4px; }
+
+/* Email */
+.r-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+.btn.mailbtn { background: var(--azul); color: #fff; box-shadow: 0 4px 0 #004a94; }
+.btn.mailbtn:hover { transform: translateY(-2px); box-shadow: 0 6px 0 #004a94; }
+.btn.mailbtn:disabled { opacity: .6; }
+.btn.pulse { animation: mailpulse 1.2s ease-in-out 4; }
+@keyframes mailpulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); box-shadow: 0 0 0 8px #0066cc33, 0 4px 0 #004a94; } }
+.r-pay { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: baseline; gap: 8px 14px; margin: -6px 0 16px; font-size: .85rem; }
+.r-pay span { font-weight: 800; color: var(--azul); }
+.r-pay a { font-family: ui-monospace, monospace; word-break: break-all; }
+.actions .mail:hover { border-color: var(--azul); color: var(--azul); }

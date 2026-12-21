@@ -13,7 +13,7 @@ const units = (v: bigint) => Number(v) / 10 ** Number(DECIMALS);
 // Excel has no time zones: write the local wall-clock time.
 const local = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000);
 const dateOf = (secs: bigint) => (Number(secs) ? local(new Date(Number(secs) * 1000)) : null);
-const receiptUrl = (id: bigint) => `${location.origin}${location.pathname}?receipt=${id}`;
+export const receiptUrl = (id: bigint) => `${location.origin}${location.pathname}?receipt=${id}`;
 
 export function statusName(s: Invoice["status"]): string {
   const es = { Pending: "Pendiente", Partial: "Parcial", Paid: "Pagada", Overpaid: "Sobrepagada", Cancelled: "Cancelada" };
@@ -160,3 +160,45 @@ export async function exportXlsx(list: Invoice[]): Promise<void> {
 }
 
 export { locale };
+
+// ---------- Files to send: PDF and XML ----------
+const xa = (v: string) =>
+  v.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const num = (v: bigint) => units(v).toFixed(2);
+const iso = (secs: bigint) => (Number(secs) ? new Date(Number(secs) * 1000).toISOString().slice(0, 19) : "");
+const partyXml = (tag: string, p: Party | null) =>
+  p ? `  <concilia:${tag} Rfc="${xa(p.rfc)}" Nombre="${xa(p.name)}" RegimenFiscal="${xa(p.regime)}" CodigoPostal="${xa(p.zip)}"/>` : "";
+
+// Concilia's own payment record. Field names follow the SAT's so an accounting
+// system can map them, but it is not a CFDI: it has no SAT stamp.
+export function receiptXml(i: Invoice, issuer: Party | null, payments: Payment[]): string {
+  const balance = i.amount > i.paid && i.status !== "Cancelled" ? i.amount - i.paid : 0n;
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!-- Registro de pago de Concilia. NO es un CFDI ni sustituye a la factura timbrada por un PAC. -->
+<concilia:Comprobante xmlns:concilia="https://concilia-kappa.vercel.app/xml/v1" Version="1.0" Folio="${folio(i.id)}" Referencia="${xa(i.reference)}" Estado="${i.status}" Fecha="${iso(i.created_at)}" Vence="${iso(i.due_date)}" Moneda="${UNIT}" Total="${num(i.amount)}" Pagado="${num(i.paid)}" Saldo="${num(balance)}">
+${partyXml("Emisor", issuer)}
+${partyXml("Receptor", i.client)}
+${payments.length ? `  <concilia:Pagos>
+${payments.map((p) => `    <concilia:Pago Fecha="${iso(p.at)}" Metodo="${p.method === "Direct" ? "PagoDirecto" : "DepositoDireccionW"}" Monto="${num(p.amount)}"${p.txHash ? ` Transaccion="${p.txHash}"` : ""}/>`).join("\n")}
+  </concilia:Pagos>` : "  <concilia:Pagos/>"}
+  <concilia:Verificacion Red="stellar:testnet" Contrato="${CONTRACT_ID}" DireccionDeposito="${depositAddress(i.id)}" Url="${xa(receiptUrl(i.id))}"/>
+</concilia:Comprobante>
+`;
+}
+
+// Renders the on-screen receipt into an A4 PDF.
+export async function receiptPdf(el: HTMLElement): Promise<Blob> {
+  const [{ default: html2canvas }, { jsPDF }] = await Promise.all([import("html2canvas-pro"), import("jspdf")]);
+  const canvas = await html2canvas(el, { scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false });
+  const pdf = new jsPDF({ unit: "mm", format: "a4" });
+  const margin = 10;
+  const w = 210 - margin * 2;
+  const pageH = 297 - margin * 2;
+  const h = (canvas.height * w) / canvas.width;
+  const img = canvas.toDataURL("image/jpeg", 0.92);
+  for (let y = 0; y < h; y += pageH) {
+    if (y) pdf.addPage();
+    pdf.addImage(img, "JPEG", margin, margin - y, w, h);
+  }
+  return pdf.output("blob");
+}

@@ -8,7 +8,7 @@ import {
   payToDepositAddress, reconcileNow, REGIMES, regimeName, restoreWallet, RFC_FOREIGN, RFC_PUBLIC, RFC_RE,
   setProfile, toUnits, UNIT, validParty, wallet, ZIP_RE, CONTRACT_ID,
 } from "./stellar";
-import { exportXlsx, folio, methodName, paymentsOf, statusName, tr, txUrl } from "./report";
+import { exportXlsx, folio, methodName, paymentsOf, receiptPdf, receiptUrl, receiptXml, statusName, tr, txUrl } from "./report";
 
 // ---------- Helpers ----------
 const $ = <T extends HTMLElement = HTMLElement>(s: string) => document.querySelector<T>(s);
@@ -393,7 +393,8 @@ function invoiceCard(i: Invoice, n: number): string {
         <button data-act="link" data-id="${i.id}">${t("copyLink")}</button>
         <a class="wa" href="${wa}" target="_blank" rel="noopener">${t("whatsapp")}</a>
         <button data-act="addr" data-id="${i.id}">${t("copyAddr")}</button>
-        ${i.paid > 0n ? `<a href="?receipt=${i.id}" target="_blank">${tr("Receipt", "Comprobante")} ↗</a>` : ""}
+        <a href="?receipt=${i.id}" target="_blank">${i.paid > 0n ? tr("Receipt", "Comprobante") : tr("Invoice", "Factura")} ↗</a>
+        <a class="mail" href="?receipt=${i.id}#mail" target="_blank">${tr("Email", "Correo")} ✉</a>
         ${mine && i.status === "Pending" ? `<button data-act="cancel" data-id="${i.id}">${t("cancel")}</button>` : ""}
       </div>
     </article>`;
@@ -592,13 +593,16 @@ function renderReceipt(): void {
   app.innerHTML = `
     <div class="receipt-tools no-print">
       <a class="btn ghost back" href="./">${t("back")}</a>
-      <button class="btn primary" id="printBtn">${tr("Download PDF", "Descargar PDF")}</button>
+      <div class="r-actions">
+        <button class="btn mailbtn" id="mailBtn">✉ ${tr("Send by email", "Enviar por correo")}</button>
+        <button class="btn primary" id="printBtn">${tr("Download PDF", "Descargar PDF")}</button>
+      </div>
     </div>
     <article class="receipt st-${i.status}">
       <header>
         <div class="r-brand">${axolotl("mini")}<div><b>Concilia</b><small>${t("tagline")}</small></div></div>
         <div class="r-title">
-          <h2>${tr("Payment receipt", "Comprobante de pago")}</h2>
+          <h2>${i.paid > 0n ? tr("Payment receipt", "Comprobante de pago") : tr("Payment request", "Aviso de cobro")}</h2>
           <div class="r-folio">${folio(i.id)}</div>
           <span class="badge">${statusName(i.status)}</span>
         </div>
@@ -617,6 +621,7 @@ function renderReceipt(): void {
         <tbody>${payments.length ? payments.map((p) => `<tr><td>${dt(p.at)}</td><td>${methodName(p.method)}</td><td>${fmt(p.amount)}</td><td class="mono-in">${p.txHash ? `<a href="${txUrl(p.txHash)}" target="_blank" rel="noopener">${p.txHash.slice(0, 10)}…${p.txHash.slice(-6)} ↗</a>` : "—"}</td></tr>`).join("") : `<tr><td colspan="4">${tr("No payments yet", "Sin pagos todavía")}</td></tr>`}</tbody>
       </table>
       <div class="r-total"><span>${tr("Total paid", "Total pagado")}</span><b>${fmt(i.paid)}</b></div>
+      ${balanceOf(i) > 0n && i.status !== "Cancelled" ? `<div class="r-pay"><span>${tr("Pay the balance here", "Paga el saldo aquí")}</span><a href="${payLink(i.id)}">${payLink(i.id)}</a></div>` : ""}
       <div class="r-verify">
         <h4>${tr("Verify it yourself", "Verifícalo tú mismo")}</h4>
         <div><span>${tr("Contract", "Contrato")}</span> <a class="mono-in" href="${EXPLORER}" target="_blank" rel="noopener">${CONTRACT_ID}</a></div>
@@ -624,14 +629,90 @@ function renderReceipt(): void {
         <div><span>${tr("Network", "Red")}</span> Stellar testnet</div>
       </div>
       <p class="r-legal">${tr(
-        "Payment receipt issued by Concilia from records on the Stellar network. It is not a CFDI and does not replace the invoice stamped by a PAC.",
-        "Comprobante de pago emitido por Concilia con registros de la red Stellar. No es un CFDI ni sustituye a la factura timbrada por un PAC.",
+        "Document issued by Concilia from records on the Stellar network. It is not a CFDI and does not replace the invoice stamped by a PAC.",
+        "Documento emitido por Concilia con registros de la red Stellar. No es un CFDI ni sustituye a la factura timbrada por un PAC.",
       )}</p>
     </article>`;
   $("#printBtn")!.onclick = () => {
     document.title = `${folio(i.id)} · Concilia`;
     window.print();
   };
+  setupMail(i, issuer, payments);
+}
+
+// Prepares the PDF and XML right away, so the click can share them at once
+// (browsers only allow sharing files straight after a click).
+function setupMail(i: Invoice, issuer: Party | null, payments: Payment[]): void {
+  const btn = $<HTMLButtonElement>("#mailBtn")!;
+  const name = folio(i.id);
+  const xml = new File([receiptXml(i, issuer, payments)], `${name}.xml`, { type: "application/xml" });
+  let pdf: File | null = null;
+  const ready = new Promise<void>((done) => {
+    setTimeout(async () => {
+      try {
+        const el = document.querySelector<HTMLElement>(".receipt")!;
+        pdf = new File([await receiptPdf(el)], `${name}.pdf`, { type: "application/pdf" });
+      } catch (e) {
+        console.error("pdf", e);
+      }
+      done();
+    }, 900); // after the card's entrance animation
+  });
+  const owed = balanceOf(i) > 0n && i.status !== "Cancelled";
+  const subject = `${name} · ${i.reference}${issuer ? ` · ${issuer.name}` : ""}`;
+  const body = [
+    `${tr("Hi", "Hola")} ${i.client.name},`,
+    "",
+    owed
+      ? tr(`Here is invoice ${name} (${i.reference}) for ${fmt(i.amount)}.`, `Te comparto la factura ${name} (${i.reference}) por ${fmt(i.amount)}.`)
+      : tr(`Here is the payment receipt ${name} (${i.reference}) for ${fmt(i.paid)}. Thank you!`, `Te comparto el comprobante de pago ${name} (${i.reference}) por ${fmt(i.paid)}. ¡Gracias!`),
+    owed ? `${tr("You can pay it from any wallet here", "Puedes pagarla desde cualquier wallet aquí")}: ${payLink(i.id)}` : "",
+    `${tr("See it online", "Velo en línea")}: ${receiptUrl(i.id)}`,
+    "",
+    tr("PDF and XML attached.", "Adjunto el PDF y el XML."),
+    "",
+    issuer?.name ?? "",
+  ].filter((l, n, a) => l !== "" || a[n - 1] !== "").join("\n");
+
+  const download = (f: File) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(f);
+    a.download = f.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  };
+
+  btn.onclick = async () => {
+    swimAcross();
+    if (!pdf) {
+      btn.disabled = true;
+      toast(tr("Preparing the PDF…", "Preparando el PDF…"));
+      await ready;
+      btn.disabled = false;
+    }
+    const files = pdf ? [pdf, xml] : [xml];
+    try {
+      if (navigator.canShare?.({ files })) {
+        await navigator.share({ files, title: subject, text: body });
+        return;
+      }
+    } catch (e) {
+      if ((e as Error).name === "AbortError") return;
+      console.warn("share", e);
+    }
+    // No file sharing here: download both and open the email ready to attach them.
+    files.forEach(download);
+    toast(tr("Files downloaded: attach them to the email", "Archivos descargados: adjúntalos al correo"), 6000);
+    const note = tr("(Attach the PDF and XML that were just downloaded.)", "(Adjunta el PDF y el XML que se acaban de descargar.)");
+    setTimeout(() => {
+      location.href = `mailto:?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(`${body}\n\n${note}`)}`;
+    }, 600);
+  };
+
+  if (location.hash === "#mail") {
+    btn.classList.add("pulse");
+    btn.scrollIntoView({ block: "center" });
+  }
 }
 
 // ---------- Start ----------
