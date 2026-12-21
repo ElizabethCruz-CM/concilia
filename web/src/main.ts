@@ -1,3 +1,11 @@
+import "@fontsource/pixelify-sans/latin-500.css";
+import "@fontsource/pixelify-sans/latin-700.css";
+import "@fontsource/space-grotesk/latin-400.css";
+import "@fontsource/space-grotesk/latin-500.css";
+import "@fontsource/space-grotesk/latin-600.css";
+import "@fontsource/space-grotesk/latin-700.css";
+import "@fontsource/jetbrains-mono/latin-500.css";
+import "@fontsource/jetbrains-mono/latin-700.css";
 import "./style.css";
 import { axolotl, swimAcross } from "./axolotl";
 import { setupInteractions } from "./interactions";
@@ -48,7 +56,7 @@ async function copy(text: string): Promise<void> {
 
 // Confetti in the four colors.
 function confetti(): void {
-  const colors = ["#ff0080", "#ffc72c", "#0066cc", "#9ade1e"];
+  const colors = ["#ff2e93", "#ffb627", "#22e4d9", "#b6ff3b", "#4d7dff"];
   const box = document.createElement("div");
   box.className = "confetti";
   for (let i = 0; i < 90; i++) {
@@ -82,9 +90,22 @@ function countUp(el: HTMLElement, to: number, isMoney: boolean, unit = "XLM"): v
 }
 
 // ---------- Shell ----------
-const picado = Array.from({ length: 24 }, (_, i) => `<span style="--i:${i}"></span>`).join("");
+// Papel picado in pixel art: three cut-out patterns, coloured by CSS (currentColor).
+const FLAGS = [
+  ["XXXXXXXXXXX", "XXXXXXXXXXX", "X.XXXXXXX.X", "XXXX...XXXX", "XXX.XXX.XXX", "XX.XX.XX.XX", "XX.X...X.XX", "XX.XX.XX.XX",
+   "XXX.XXX.XXX", "XXXX...XXXX", "X.XXXXXXX.X", "XXXXXXXXXXX", "X.X.X.X.X.X", "XXXXXXXXXXX", "XXX.XXX.XXX", ".X...X...X."],
+  ["XXXXXXXXXXX", "XXXXXXXXXXX", "XXXXXXXXXXX", "XX..XXX..XX", "X....X....X", "X.........X", "XX.......XX", "XXX.....XXX",
+   "XXXX...XXXX", "XXXXX.XXXXX", "XXXXXXXXXXX", "X.X.X.X.X.X", "XXXXXXXXXXX", "XXXXXXXXXXX", "XXX.XXX.XXX", ".X...X...X."],
+  ["XXXXXXXXXXX", "XXXXXXXXXXX", "XXXXX.XXXXX", "XXXX...XXXX", "XXX..X..XXX", "XX..XXX..XX", "X..XX.XX..X", "XX..XXX..XX",
+   "XXX..X..XXX", "XXXX...XXXX", "XXXXX.XXXXX", "XXXXXXXXXXX", "X.X.X.X.X.X", "XXXXXXXXXXX", "XXX.XXX.XXX", ".X...X...X."],
+].map((rows) => {
+  let r = "";
+  rows.forEach((row, y) => row.replace(/X+/g, (m, x: number) => ((r += `<rect x="${x}" y="${y}" width="${m.length}" height="1"/>`), m)));
+  return `<svg viewBox="0 0 11 16" shape-rendering="crispEdges" fill="currentColor" aria-hidden="true">${r}</svg>`;
+});
+const picado = Array.from({ length: 40 }, (_, i) => `<span style="--i:${i}">${FLAGS[i % 3]}</span>`).join("");
 document.querySelector<HTMLDivElement>("#root")!.innerHTML = `
-  <div class="picado">${picado}</div>
+  <div class="picado" aria-hidden="true">${picado}</div>
   <header class="top">
     <a class="brand" href="./">${axolotl("mini")}<div><h1>Concilia</h1><small id="tagline"></small></div></a>
     <div class="lang"><button data-lang="en">EN</button><button data-lang="es">ES</button></div>
