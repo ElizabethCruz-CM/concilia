@@ -338,7 +338,15 @@ form input.room-left { padding-left: 52px; transition: padding .3s, border-color
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+/* Re-renders (refresh, new data) update in place, without replaying the entrances */
+.calm .stat, .calm .inv, .calm .step, .calm #profile { animation: none; }
+#refresh.spinning { animation: spin .8s linear infinite; opacity: 1; cursor: progress; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
 @media (max-width: 860px) {
+  /* On a phone the invoice form comes first; totals and the explainer follow */
+  #app { display: flex; flex-direction: column; }
+  #app > .hero { order: 0; } #app > .grid { order: 1; } #app > .stats { order: 2; margin-top: 22px; } #app > .how { order: 3; }
   .hero, .grid, .how { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(2, 1fr); }
   .hero-art { min-height: 260px; }
@@ -362,10 +370,13 @@ form select:focus { outline: none; border-color: var(--turquesa); box-shadow: 0 
 input.upper { text-transform: uppercase; letter-spacing: .04em; }
 #profile .meta { margin: 4px 0 12px; }
 #profile { border-color: var(--amarillo); box-shadow: 0 0 0 1px var(--amarillo), 0 0 30px #ffb62744; animation: pop .6s both cubic-bezier(.2, 1.4, .4, 1); }
-fieldset.client {
-  border: 1px dashed var(--linea); border-radius: 14px; padding: 10px 14px 4px; margin: 14px 0 6px;
+/* Client data: a section of the same form, not a box inside it */
+fieldset.client { border: 0; border-top: 1px solid var(--linea); border-radius: 0; padding: 18px 0 0; margin: 22px 0 6px; min-width: 0; }
+fieldset.client legend {
+  float: left; width: 100%; margin-bottom: 8px; padding: 0;
+  font: 700 1.05rem var(--pixel); color: var(--rosa); text-shadow: 0 0 8px #ff2e9388; letter-spacing: .02em;
 }
-fieldset.client legend { font: 700 .85rem var(--pixel); color: var(--rosa); text-shadow: 0 0 8px #ff2e9388; padding: 0 6px; letter-spacing: .04em; }
+fieldset.client legend + * { clear: both; }
 .quick { display: flex; flex-wrap: wrap; gap: 8px; margin: 2px 0 4px; }
 .chip {
   border: 1px solid var(--verde); background: #b6ff3b12; color: var(--verde); border-radius: 8px;

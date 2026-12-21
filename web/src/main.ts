@@ -288,7 +288,10 @@ const receiptId = new URLSearchParams(location.search).get("receipt");
 
 async function load(): Promise<void> {
   loadErr = null;
-  render();
+  // First load: show the skeleton. A refresh keeps the page and only spins the button.
+  if (!invoices) render();
+  const btn = $<HTMLButtonElement>("#refresh");
+  if (btn) { btn.disabled = true; btn.classList.add("spinning"); }
   try {
     invoices = await listInvoices();
   } catch (e) {
@@ -391,6 +394,8 @@ function render(): void {
         </div>
       </div>
     </section>`;
+  // Entrance animations only on the first paint; later renders just update.
+  app.classList.toggle("calm", !firstPaint);
   firstPaint = false;
   restoreForm(formState);
 
