@@ -915,7 +915,7 @@ function renderAudit(): void {
   if (!auditRows) {
     app.innerHTML = `<section class="card audit">${head}
       ${auditErr ? `<p class="audit-bad">❌ ${esc(auditErr)}</p><button class="btn primary" id="auditRetry">${tr("Try again", "Intentar de nuevo")}</button>`
-        : `<p class="meta">${tr("Reading about a week of ledgers from the public Stellar RPC… it can take up to a minute.", "Leyendo cerca de una semana de ledgers del RPC público de Stellar… puede tardar hasta un minuto.")} <b id="auditProgress">0%</b></p>
+        : `<p class="meta">${tr("Reading about a week of ledgers from the public Stellar RPC… the public RPC can take a couple of minutes.", "Leyendo cerca de una semana de ledgers del RPC público de Stellar… el RPC público puede tardar un par de minutos.")} <b id="auditProgress">0%</b></p>
           <div class="bar audit-bar"><i id="auditBar" style="--w:0%"></i></div><div class="skel"></div>`}
     </section>`;
     $("#auditRetry")?.addEventListener("click", () => void loadAudit());
