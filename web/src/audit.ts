@@ -67,7 +67,7 @@ export function audit(deposits: Deposit[], recs: Reconciliation[], tokenOf: (inv
 export const isProblem = (c: Check) => c === "no_deposit" || c === "wrong_invoice" || c === "wrong_amount" || c === "wrong_token";
 
 /** Reads every deposit and reconciliation the RPC still has. */
-export async function readChain(): Promise<{ deposits: Deposit[]; recs: Reconciliation[]; oldest: number; latest: number }> {
+export async function readChain(onProgress?: (done: number, total: number) => void): Promise<{ deposits: Deposit[]; recs: Reconciliation[]; oldest: number; latest: number }> {
   const server = new rpc.Server(RPC_URL);
   const health = await server.getHealth();
   const latest = health.latestLedger;
@@ -136,6 +136,9 @@ export async function readChain(): Promise<{ deposits: Deposit[]; recs: Reconcil
   const windows: number[] = [];
   for (let s = first; s <= latest; s += WINDOW) windows.push(s);
   // One window at a time keeps the public RPC happy.
-  for (const w of windows) await scan(w);
+  for (let i = 0; i < windows.length; i++) {
+    await scan(windows[i]);
+    onProgress?.(i + 1, windows.length);
+  }
   return { deposits, recs, oldest: first, latest };
 }

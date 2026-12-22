@@ -537,3 +537,6 @@ a.btn.back { white-space: nowrap; }
 .audit-note { margin: 14px 0 12px; line-height: 1.5; }
 .audit-note code { font-family: "JetBrains Mono", ui-monospace, monospace; color: var(--turquesa); }
 .audit-bad { color: #ffd3e8; }
+.audit-bar { height: 12px; margin: 10px 0 16px; }
+.audit-bar i { animation: none; transition: width .4s ease; }
+#auditProgress { color: var(--turquesa); }

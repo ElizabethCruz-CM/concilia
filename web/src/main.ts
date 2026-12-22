@@ -873,7 +873,12 @@ async function loadAudit(): Promise<void> {
   auditErr = null;
   render();
   try {
-    const chain = await readChain();
+    const chain = await readChain((done, total) => {
+      const el = $("#auditProgress");
+      if (!el) return;
+      el.textContent = `${Math.round((done / total) * 100)}%`;
+      $<HTMLElement>("#auditBar")?.style.setProperty("--w", `${(done / total) * 100}%`);
+    });
     const ids = [...new Set([...chain.deposits, ...chain.recs].map((x) => x.invoice))];
     const tokens = new Map<bigint, string>();
     await Promise.all(ids.map(async (id) => {
@@ -910,7 +915,8 @@ function renderAudit(): void {
   if (!auditRows) {
     app.innerHTML = `<section class="card audit">${head}
       ${auditErr ? `<p class="audit-bad">❌ ${esc(auditErr)}</p><button class="btn primary" id="auditRetry">${tr("Try again", "Intentar de nuevo")}</button>`
-        : `<p class="meta">${tr("Reading the chain… this takes a few seconds.", "Leyendo la blockchain… tarda unos segundos.")}</p><div class="skel"></div><div class="skel"></div>`}
+        : `<p class="meta">${tr("Reading about a week of ledgers from the public Stellar RPC… it can take up to a minute.", "Leyendo cerca de una semana de ledgers del RPC público de Stellar… puede tardar hasta un minuto.")} <b id="auditProgress">0%</b></p>
+          <div class="bar audit-bar"><i id="auditBar" style="--w:0%"></i></div><div class="skel"></div>`}
     </section>`;
     $("#auditRetry")?.addEventListener("click", () => void loadAudit());
     return;
