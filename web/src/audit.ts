@@ -104,14 +104,25 @@ export async function readChain(): Promise<{ deposits: Deposit[]; recs: Reconcil
   // The oldest ledger keeps moving while we read, so start a little later and,
   // if the RPC says a window is out of its range, retry from the range it gives.
   let first = oldest + 100;
+  // The public RPC answers "processing limit" when busy: wait and try again.
+  const ask = async (req: rpc.Server.GetEventsRequest): Promise<rpc.Api.GetEventsResponse> => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await server.getEvents(req);
+      } catch (e) {
+        if (attempt >= 4 || !/limit|429|timeout/i.test((e as Error).message ?? "")) throw e;
+        await new Promise((r) => setTimeout(r, 800 * 2 ** attempt));
+      }
+    }
+  };
   const scan = async (start: number): Promise<void> => {
     const end = Math.min(start + WINDOW, latest + 1);
     if (start >= end) return;
     try {
-      let res = await server.getEvents({ startLedger: start, endLedger: end, filters, limit: 100 });
+      let res = await ask({ startLedger: start, endLedger: end, filters, limit: 100 });
       take(res.events);
       while (res.events.length === 100) {
-        res = await server.getEvents({ cursor: res.cursor, filters, limit: 100 });
+        res = await ask({ cursor: res.cursor, filters, limit: 100 });
         take(res.events);
       }
     } catch (e) {
@@ -124,7 +135,7 @@ export async function readChain(): Promise<{ deposits: Deposit[]; recs: Reconcil
   };
   const windows: number[] = [];
   for (let s = first; s <= latest; s += WINDOW) windows.push(s);
-  // A few windows at a time keeps the public RPC happy.
-  for (let i = 0; i < windows.length; i += 4) await Promise.all(windows.slice(i, i + 4).map(scan));
+  // One window at a time keeps the public RPC happy.
+  for (const w of windows) await scan(w);
   return { deposits, recs, oldest: first, latest };
 }
