@@ -415,6 +415,19 @@ impl Concilia {
     pub fn owner(env: Env) -> Address {
         owner(&env)
     }
+
+    /// Replaces the operator key (the one the reconciler signs with), for
+    /// example if it leaks. Signed by the owner. The public auditor detects a
+    /// bad reconciliation; this lets the owner stop the key that made it.
+    pub fn set_admin(env: Env, new_admin: Address) {
+        let owner = owner(&env);
+        owner.require_auth();
+        // Pin the owner first: by default the owner is the admin, and changing
+        // the admin must not move the owner role with it.
+        env.storage().instance().set(&DataKey::Owner, &owner);
+        env.storage().instance().set(&DataKey::Admin, &new_admin);
+        bump_instance(&env);
+    }
 }
 
 fn owner(env: &Env) -> Address {

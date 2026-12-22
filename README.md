@@ -111,6 +111,7 @@ Every step below is a real transaction on the live contract (click to open it in
 | Invoice #4: paid to its W… address from the app, reconciled | [`7a2dac02…`](https://stellar.expert/explorer/testnet/tx/7a2dac027a4f3c1dadd7c429b7fe122749614589660944b9881cd9a5464c7c56) |
 | **Security upgrade**: owner role, reference limit (signed by the operator, the last time it can) | [`1d5c82fc…`](https://stellar.expert/explorer/testnet/tx/1d5c82fc0d316e563228bd0f84a2ec802acbdf011313395cd844e9f996f3dad1) |
 | Owner role moved off the server key (`set_owner`) | [`8dc9bb1a…`](https://stellar.expert/explorer/testnet/tx/8dc9bb1a7156dbab39d653c1ff15428ca2fe984f6f2c075bf213aaf3c2ff2adb) |
+| **Upgrade: `set_admin`** (the owner can replace the operator key), signed by the owner | [`a99375dd…`](https://stellar.expert/explorer/testnet/tx/a99375dda63d96f373f6c120c1c84a237aae4a566373ad31353f89397df72caf) |
 
 The contract's full history: [Stellar Expert](https://stellar.expert/explorer/testnet/contract/CBROFT2O2ZAY5JJYZS5TWKK52ZVING5EUXBZVAJ2FCZ2Z2IGUB7DJGTR).
 
@@ -122,7 +123,7 @@ The contract's full history: [Stellar Expert](https://stellar.expert/explorer/te
 
 - **Testnet only**, with test XLM and Circle's test USDC. Nothing here moves real money.
 - **No CFDI is stamped.** Concilia records and proves payments; stamping needs a PAC, which is on the roadmap. Receipts and XML say so.
-- **The reconciler is a trusted operator** (the contract admin). It cannot invent money or count a deposit twice, but it decides which invoice a deposit belongs to, from the deposit's own `to_muxed_id`.
+- **The reconciler is an operator you do not have to trust blindly** (the contract admin). It cannot invent money or count a deposit twice. It does decide which invoice a deposit belongs to, so the **public audit** page re-checks every one of its reconciliations against the chain, and the owner can replace its key with `set_admin`.
 - The reconciler scans about the **last two days** of ledgers each time it runs, and transaction hashes in receipts are found while the RPC still keeps the events (about a week). The payments themselves stay recorded in the contract forever.
 - A deposit sent in the **wrong currency** is rejected and stays in the contract; refunds are not built yet.
 - **Client emails** live only in the browser where they were typed.
@@ -133,7 +134,7 @@ The contract's full history: [Stellar Expert](https://stellar.expert/explorer/te
 **Roles.** Two keys with separate powers:
 
 - **Operator** (`admin`): runs the reconciler on the server and can only call `reconcile`. Its key lives in Vercel.
-- **Owner** (`set_owner`): the only one who can `upgrade` the code and `add_token`. Its key is **not** on any server, so a leaked operator key cannot change the contract.
+- **Owner** (`set_owner`): the only one who can `upgrade` the code, `add_token` and replace the operator with `set_admin`. Its key is **not** on any server, so a leaked operator key cannot change the contract, and the owner can revoke it.
 
 **What the contract enforces**
 
@@ -149,9 +150,20 @@ The contract's full history: [Stellar Expert](https://stellar.expert/explorer/te
 - Everything read from the chain is HTML-escaped before it is shown; the Excel report writes text as text (no formula injection) and the XML escapes every value.
 - No secrets in the repo or its history; `ADMIN_SECRET` only exists as a Vercel environment variable (`web/.env.example` documents it, empty). `npm audit`: 0 vulnerabilities (`semver` pinned to the fixed 7.8.6).
 
+**Public audit: don't trust the operator, check it**
+
+A contract cannot see a token transfer that lands on its W… address, so someone off-chain has to report it: that is the operator. To make that role verifiable, the app has a **public audit page** ([`?audit`](https://concilia-kappa.vercel.app/?audit)) that anyone can open:
+
+1. It reads from Stellar RPC, **in the visitor's browser**, every token transfer that landed on an invoice's W… address and every `deposit_reconciled` event of the contract. No server, no keys.
+2. It recomputes each deposit's reference (`sha256` of the transfer event id, the same one the reconciler sends as `payment_ref`) and pairs every reconciliation with the real transfer behind it.
+3. It checks that the money went to the **same invoice**, with the **same amount** and in the **invoice's currency**, and flags anything else in red: credited to another invoice, changed amount, wrong currency, or no real deposit at all. Deposits nobody reconciled yet are listed too.
+
+If a row ever turns red, the owner replaces the operator key with `set_admin`. Detect, then revoke: the operator can cheat once, but not silently.
+
 **Trust assumptions (known limits)**
 
-- The operator decides which invoice a deposit belongs to (from its `to_muxed_id`); it cannot create money, but a malicious operator could credit an unreconciled deposit to the wrong invoice. Moving this check fully on-chain is on the roadmap.
+- The operator still decides which invoice a deposit goes to; the audit makes a wrong choice visible to anyone, it does not prevent it. Doing the match fully on-chain needs the contract to read transfer events, which Soroban does not offer; a multi-signature operator account (for example 2 of 3 signers, native in Stellar) removes the single key.
+- The public RPC keeps about a week of events, so the audit re-checks that window. Older transactions stay on the chain and can be checked in the explorer.
 - Business names and RFCs are self-declared; Concilia does not verify them with the SAT. The pay page always shows the business's Stellar address.
 
 ## Contract API
@@ -174,6 +186,7 @@ The contract's full history: [Stellar Expert](https://stellar.expert/explorer/te
 | `invoice_count() → u64` | — | Number of invoices |
 | `upgrade(new_wasm_hash)` | owner | Upgrades the contract code, keeping all data |
 | `set_owner(new_owner)` | owner | Hands the owner role to another key (by default the owner is the admin) |
+| `set_admin(new_admin)` | owner | Replaces the operator key (the reconciler), for example if it leaks |
 | `owner() → Address` / `admin() → Address` | — | Current owner and operator |
 
 Events (typed `#[contractevent]`): `InvoiceCreated`, `InvoicePaid`, `DepositReconciled`, `InvoiceCancelled`.
@@ -186,7 +199,8 @@ Events (typed `#[contractevent]`): `InvoiceCreated`, `InvoicePaid`, `DepositReco
 - **Pay page** per invoice, shareable by **WhatsApp** or **email**, with "Pay now" or "Pay to this address" from any wallet; if the payer is short on USDC, it offers test USDC
 - **Payment request / receipt** per invoice (folio `CONC-000001`): **PDF** download, **XML** record, and **send by email** with both files attached (system share menu) or a ready-to-send email
 - **Excel reconciliation report** (.xlsx) with three sheets: *Summary* (per currency), *Invoices* (issuer and client RFC, regime, currency, balance, days overdue, W… address, receipt link) and *Payments* (date, method, amount, transaction hash with explorer link)
-- **English / Spanish**
+- **Public audit** (`?audit`): anyone checks every reconciliation against the real deposit on the chain, from their own browser
+- **English / Spanish**, neon Mexican night design with pixel papel picado and Talavera
 - Ajolote mascot 🦎 (original pixel art) that swims across the screen, turns, peeks at form fields and waves
 
 ## Run it
@@ -194,7 +208,7 @@ Events (typed `#[contractevent]`): `InvoiceCreated`, `InvoicePaid`, `DepositReco
 ### Contract
 
 ```bash
-cargo test                  # 17 tests
+cargo test                  # 19 tests
 stellar contract build
 stellar keys generate me --network testnet --fund
 stellar contract deploy --wasm target/wasm32v1-none/release/concilia.wasm \
@@ -243,9 +257,9 @@ npx vercel dev         # app + /api/reconcile
 
 Every push runs **CI on GitHub Actions** (`.github/workflows/ci.yml`): `cargo fmt`, `cargo clippy -D warnings`, the contract tests and the WASM build; then `npm audit`, the web tests and the type-checked production build.
 
-**Contract:** `contracts/concilia/src/test.rs` (17 tests) covers: increasing ids, full and partial payments, rejected direct overpayment, closed invoices, reconciling a muxed deposit, flagged overpayment on reconcile, **reconcile cannot invent money**, cancel rules, unknown invoices, **a real muxed transfer reconciled end to end**, **the same deposit cannot be reconciled twice**, profile and client RFC validation, payment history, **invoices in a second currency** (not accepted until added, paid directly, deposit in the wrong currency rejected), **the owner role separate from the operator**, and the reference length limit.
+**Contract:** `contracts/concilia/src/test.rs` (19 tests) covers: increasing ids, full and partial payments, rejected direct overpayment, closed invoices, reconciling a muxed deposit, flagged overpayment on reconcile, **reconcile cannot invent money**, cancel rules, unknown invoices, **a real muxed transfer reconciled end to end**, **the same deposit cannot be reconciled twice**, profile and client RFC validation, payment history, **invoices in a second currency** (not accepted until added, paid directly, deposit in the wrong currency rejected), **the owner role separate from the operator**, **the owner replacing the operator key** (and keeping its own role while doing it), and the reference length limit.
 
-**Web app:** `web/src/logic.test.ts` (11 tests, Vitest) covers: the W… deposit address really is the contract plus the invoice id, amounts with comma or dot (`1,000.50`, `12,5`) and invalid ones, RFC and fiscal-data validation, and the receipt XML (folio, "not a CFDI" notice, balance, payments with their transactions, and **escaping of everything the user typed**). Run them with `cd web && npm test`.
+**Web app** (19 tests, Vitest): `web/src/audit.test.ts` covers the **public audit** (it computes the same reference as the reconciler, accepts a matching reconciliation, flags one credited to another invoice, a changed amount, the wrong currency, one with no real deposit, and lists pending and dust deposits). `web/src/logic.test.ts` covers: the W… deposit address really is the contract plus the invoice id, amounts with comma or dot (`1,000.50`, `12,5`) and invalid ones, RFC and fiscal-data validation, and the receipt XML (folio, "not a CFDI" notice, balance, payments with their transactions, and **escaping of everything the user typed**). Run them with `cd web && npm test`.
 
 Verified on testnet: an XLM invoice and a **USDC invoice paid to their W… addresses from outside the app and marked Paid by the reconciler**, after upgrading the live contract.
 
@@ -261,6 +275,7 @@ Rust · Soroban SDK 30 · GitHub Actions · Stellar CLI 30.1 · TypeScript · Vi
 - Client emails synced across devices in a private database (never on-chain)
 - Refunds of deposits sent in the wrong currency
 - Multi-wallet support with Stellar Wallets Kit
+- Operator as a Stellar multi-signature account (2 of 3), so no single key reconciles
 
 ## Author
 

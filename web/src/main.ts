@@ -14,7 +14,9 @@ import {
   getInvoice, getProfile, hasFreighter, type Invoice, listInvoices, type Party, type Payment, payInvoice,
   payToDepositAddress, reconcileNow, REGIMES, regimeName, restoreWallet, RFC_FOREIGN, RFC_PUBLIC, RFC_RE,
   setProfile, toUnits, validParty, wallet, ZIP_RE, CONTRACT_ID, type Currency, usdcState, enableUsdc, getTestUsdc,
+  unitOf,
 } from "./stellar";
+import { audit, type Check, isProblem, readChain, type Row } from "./audit";
 import { exportXlsx, folio, methodName, paymentsOf, receiptPdf, receiptUrl, receiptXml, statusName, tr, txUrl } from "./report";
 
 // ---------- Helpers ----------
@@ -118,6 +120,7 @@ document.querySelector<HTMLDivElement>("#root")!.innerHTML = `
       <a href="https://github.com/ElizabethCruz-CM/concilia" target="_blank" rel="noopener">GitHub</a>
       <a href="${EXPLORER}" target="_blank" rel="noopener" id="footContract"></a>
       <a href="https://developers.stellar.org/docs/build/guides/transactions/pooled-accounts-muxed-accounts-memos" target="_blank" rel="noopener" id="footMux"></a>
+      <a href="?audit" id="footAudit"></a>
       <a href="https://dorahacks.io/hackathon/stellar-hacks-full-orbit/detail" target="_blank" rel="noopener">Stellar Hacks: Full Orbit</a>
     </nav>
     <p class="foot-copy">© 2026 Concilia · <span id="footVer"></span> 1.0.0</p>
@@ -130,6 +133,7 @@ function paintShell(): void {
   $("#foot")!.textContent = t("footer");
   $("#footContract")!.textContent = tr("Smart contract", "Contrato inteligente");
   $("#footMux")!.textContent = tr("How W… addresses work", "Cómo funcionan las direcciones W…");
+  $("#footAudit")!.textContent = tr("Public audit", "Auditoría pública");
   $("#footVer")!.textContent = tr("Version", "Versión");
   $("#footMade")!.textContent = tr("Made with", "Hecho con");
   $("#footBy")!.textContent = tr("by", "por");
@@ -253,7 +257,7 @@ async function connect(): Promise<boolean> {
 }
 $("#connect")!.onclick = () => {
   if (!wallet) return void connect();
-  if (payId || receiptId) return;
+  if (payId || receiptId || auditPage) return;
   editingProfile = true;
   render();
   $("#profile")?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -284,6 +288,7 @@ let onlyMine = true;
 let firstPaint = true;
 const payId = new URLSearchParams(location.search).get("pay");
 const receiptId = new URLSearchParams(location.search).get("receipt");
+const auditPage = new URLSearchParams(location.search).has("audit");
 
 async function load(): Promise<void> {
   loadErr = null;
@@ -315,6 +320,7 @@ function restoreForm(state: ReturnType<typeof saveForm>): void {
 }
 
 function render(): void {
+  if (auditPage) return renderAudit();
   if (receiptId) return renderReceipt();
   if (payId) return renderPay();
   const app = $("#app")!;
@@ -856,13 +862,105 @@ function setupMail(i: Invoice, issuer: Party | null, payments: Payment[]): void 
   }
 }
 
+// ---------- Public audit ----------
+// Reads the chain in the visitor's browser and checks every reconciliation
+// against the real deposit behind it. No server, no keys.
+let auditRows: Row[] | null = null;
+let auditErr: string | null = null;
+let auditRange: { oldest: number; latest: number } | null = null;
+
+async function loadAudit(): Promise<void> {
+  auditErr = null;
+  render();
+  try {
+    const chain = await readChain();
+    const ids = [...new Set([...chain.deposits, ...chain.recs].map((x) => x.invoice))];
+    const tokens = new Map<bigint, string>();
+    await Promise.all(ids.map(async (id) => {
+      try { tokens.set(id, (await getInvoice(id)).token); } catch { /* unknown invoice: left without a currency */ }
+    }));
+    auditRows = audit(chain.deposits, chain.recs, (id) => tokens.get(id), chain.oldest);
+    auditRange = { oldest: chain.oldest, latest: chain.latest };
+  } catch (e) {
+    console.error(e);
+    auditErr = (e as Error).message;
+  }
+  render();
+}
+
+const CHECKS: Record<Check, [string, string, string]> = {
+  ok: ["Verified", "Verificada", "ok"],
+  wrong_invoice: ["Credited to another invoice", "Acreditada a otra factura", "bad"],
+  wrong_amount: ["Amount differs from the deposit", "Monto distinto al depósito", "bad"],
+  wrong_token: ["Deposit was in another currency", "El depósito fue en otra moneda", "bad"],
+  no_deposit: ["No real deposit behind it", "Sin depósito real", "bad"],
+  unverifiable: ["Deposit older than the RPC history", "Depósito más viejo que el historial", "muted"],
+  pending: ["Deposit not reconciled yet", "Depósito sin conciliar", "warn"],
+  dust: ["Dust, ignored on purpose", "Polvo, ignorado a propósito", "muted"],
+};
+
+function renderAudit(): void {
+  const app = $("#app")!;
+  const head = `<a class="btn ghost back" href="./">${t("back")}</a>
+    <h2>${tr("Public audit", "Auditoría pública")}</h2>
+    <p class="audit-intro">${tr(
+      "Every reconciliation the operator signs is checked here against the real transfer behind it: the same W… address (invoice), amount and currency. Your browser reads it straight from Stellar; nothing passes through our server.",
+      "Aquí se revisa cada conciliación que firma el operador contra la transferencia real que la respalda: la misma dirección W… (factura), el mismo monto y la misma moneda. Tu navegador lo lee directo de Stellar; nada pasa por nuestro servidor.",
+    )}</p>`;
+  if (!auditRows) {
+    app.innerHTML = `<section class="card audit">${head}
+      ${auditErr ? `<p class="audit-bad">❌ ${esc(auditErr)}</p><button class="btn primary" id="auditRetry">${tr("Try again", "Intentar de nuevo")}</button>`
+        : `<p class="meta">${tr("Reading the chain… this takes a few seconds.", "Leyendo la blockchain… tarda unos segundos.")}</p><div class="skel"></div><div class="skel"></div>`}
+    </section>`;
+    $("#auditRetry")?.addEventListener("click", () => void loadAudit());
+    return;
+  }
+  const recs = auditRows.filter((r) => r.reconciliation);
+  const ok = recs.filter((r) => r.check === "ok").length;
+  const bad = auditRows.filter((r) => isProblem(r.check)).length;
+  const pending = auditRows.filter((r) => r.check === "pending").length;
+  const days = auditRange ? Math.round(((auditRange.latest - auditRange.oldest) * 5.5) / 86400) : 0;
+  const link = (hash?: string) => (hash ? `<a href="${txUrl(hash)}" target="_blank" rel="noopener" class="mono-in">${hash.slice(0, 8)}… ↗</a>` : "—");
+  const when = (iso?: string) => (iso ? new Date(iso).toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "—");
+  const rows = auditRows.map((r) => {
+    const [en, es, tone] = CHECKS[r.check];
+    const unit = r.deposit ? unitOf(r.deposit.token) : undefined;
+    const detail = r.check === "wrong_invoice" && r.deposit ? ` (${tr("deposit was for", "el depósito era de")} #${r.deposit.invoice})`
+      : r.check === "wrong_amount" && r.deposit ? ` (${tr("deposit", "depósito")}: ${fmt(r.deposit.amount, unitOf(r.deposit.token))})` : "";
+    return `<tr class="a-${tone}">
+      <td><span class="a-badge">${tr(en, es)}</span>${esc(detail)}</td>
+      <td><a href="?receipt=${r.invoice}">#${r.invoice}</a></td>
+      <td>${unit ? fmt(r.amount, unit) : (Number(r.amount) / 1e7).toFixed(2)}</td>
+      <td>${link(r.deposit?.tx)}</td>
+      <td>${link(r.reconciliation?.tx)}</td>
+      <td>${when(r.reconciliation?.at ?? r.deposit?.at)}</td>
+    </tr>`;
+  }).join("");
+  app.innerHTML = `<section class="card audit">${head}
+    <div class="audit-sum ${bad ? "has-bad" : ""}">
+      <b>${bad ? "⚠️" : "✅"} ${tr(`${ok} of ${recs.length} reconciliations verified`, `${ok} de ${recs.length} conciliaciones verificadas`)}</b>
+      <span>${bad === 1 ? tr("1 problem", "1 problema") : tr(`${bad} problems`, `${bad} problemas`)} · ${pending === 1 ? tr("1 deposit pending", "1 depósito pendiente") : tr(`${pending} deposits pending`, `${pending} depósitos pendientes`)}</span>
+    </div>
+    <div class="audit-scroll"><table class="r-table audit-table">
+      <thead><tr><th>${tr("Check", "Revisión")}</th><th>${tr("Invoice", "Factura")}</th><th>${tr("Amount", "Monto")}</th><th>${tr("Real deposit", "Depósito real")}</th><th>${tr("Reconciliation", "Conciliación")}</th><th>${tr("Date", "Fecha")}</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="6">${tr("No deposits in the available history.", "No hay depósitos en el historial disponible.")}</td></tr>`}</tbody>
+    </table></div>
+    <p class="meta audit-note">${tr(
+      `History available from Stellar RPC: ledgers ${auditRange?.oldest} to ${auditRange?.latest} (about ${days} days). Older deposits cannot be re-checked here, but their transactions stay on the chain.`,
+      `Historial disponible en Stellar RPC: ledgers ${auditRange?.oldest} a ${auditRange?.latest} (unos ${days} días). Los depósitos más viejos no se pueden volver a revisar aquí, pero sus transacciones siguen en la blockchain.`,
+    )} ${tr("If a row turns red, the owner can replace the operator key with", "Si una fila sale en rojo, la dueña puede cambiar la llave del operador con")} <code>set_admin</code>.</p>
+    <button class="btn ghost sm" id="auditRetry">↻ ${tr("Check again", "Revisar de nuevo")}</button>
+  </section>`;
+  $("#auditRetry")?.addEventListener("click", () => void loadAudit());
+}
+
 // ---------- Start ----------
 setLang(lang);
 paintShell();
 void restoreWallet().then(() => { paintShell(); render(); void loadProfile(); });
-void (receiptId ? loadReceipt() : payId ? loadPay() : load());
+void (auditPage ? loadAudit() : receiptId ? loadReceipt() : payId ? loadPay() : load());
 if (payId) watchPay();
-else if (receiptId) { /* nothing to watch */ }
+else if (receiptId || auditPage) { /* nothing to watch */ }
 // Deposits made from other wallets get reconciled when the dashboard opens.
 else void reconcileNow().then((r) => { if (r?.reconciled.length) void load(); });
 setTimeout(swimAcross, 900);

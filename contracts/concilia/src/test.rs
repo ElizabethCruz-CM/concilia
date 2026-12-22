@@ -379,3 +379,39 @@ fn reference_length_is_limited() {
     s.client
         .create_invoice(&s.merchant, &100, &ok, &0, &public(&env), &s.token.address);
 }
+
+#[test]
+fn owner_can_replace_the_operator_key() {
+    use soroban_sdk::testutils::Address as _;
+    let env = Env::default();
+    let s = setup(&env);
+    let old_admin = s.client.admin();
+    let owner = Address::generate(&env);
+    s.client.set_owner(&owner);
+
+    let new_admin = Address::generate(&env);
+    s.client.set_admin(&new_admin);
+    assert_eq!(env.auths()[0].0, owner);
+    assert_eq!(s.client.admin(), new_admin);
+    assert_eq!(s.client.owner(), owner);
+    assert_ne!(s.client.admin(), old_admin);
+
+    // Reconciling is now signed by the new operator key.
+    let id = new_invoice(&env, &s, 500);
+    s.token
+        .transfer(&s.customer, MuxedAddress::new(s.contract.clone(), id), &500);
+    s.client.reconcile(&id, &500, &r(&env, 9), &s.token.address);
+    assert_eq!(env.auths()[0].0, new_admin);
+}
+
+#[test]
+fn changing_the_operator_keeps_the_default_owner() {
+    use soroban_sdk::testutils::Address as _;
+    let env = Env::default();
+    let s = setup(&env);
+    // No set_owner yet: the owner is the admin by default.
+    let first = s.client.admin();
+    s.client.set_admin(&Address::generate(&env));
+    assert_eq!(s.client.owner(), first);
+    assert_ne!(s.client.admin(), first);
+}
