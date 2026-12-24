@@ -5,6 +5,7 @@
 **Invoices that reconcile themselves.** Dollar (USDC) and XLM payments for Mexican small businesses on Stellar, with **one deposit address per invoice** inside a single smart contract.
 
 🌐 **Live app:** https://concilia-kappa.vercel.app
+🎬 **Demo video (3 min):** https://youtu.be/CZC67iBmNVc
 📜 **Contract (testnet):** [`CBROFT2O2ZAY5JJYZS5TWKK52ZVING5EUXBZVAJ2FCZ2Z2IGUB7DJGTR`](https://stellar.expert/explorer/testnet/contract/CBROFT2O2ZAY5JJYZS5TWKK52ZVING5EUXBZVAJ2FCZ2Z2IGUB7DJGTR)
 
 Built for **Stellar Hacks: Full Orbit** on **Protocol 30** (soroban-sdk 30, Stellar CLI 30.1).
