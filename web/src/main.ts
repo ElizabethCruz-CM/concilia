@@ -7,6 +7,7 @@ import "@fontsource/jetbrains-mono/latin-500.css";
 import "@fontsource/jetbrains-mono/latin-700.css";
 import "./style.css";
 import { axolotl, swimAcross } from "./axolotl";
+import { guideSeen, offerGuide, refreshGuide, setupGuide } from "./guide";
 import { setupInteractions } from "./interactions";
 import { lang, locale, setLang, t, type Lang } from "./i18n";
 import {
@@ -249,6 +250,8 @@ async function connect(): Promise<boolean> {
     paintShell();
     render();
     void loadProfile();
+    // First wallet on this browser: the ajolote offers a short tour.
+    if (!guideSeen() && !payId && !receiptId && !auditPage) setTimeout(offerGuide, 1200);
     return true;
   } catch (e) {
     toast(`❌ ${(e as Error).message}`);
@@ -345,7 +348,8 @@ function render(): void {
       </div>
       <div class="hero-art">
         <div class="blob"></div>
-        <div class="axo-turn"><div class="axo-flip">${axolotl("hero")}</div></div>
+        <div class="axo-turn" role="button" tabindex="0" aria-label="${tr("Need help? Ask the ajolote", "¿Necesitas ayuda? Pregúntale al ajolote")}"><div class="axo-flip">${axolotl("hero")}</div></div>
+        <span class="axo-ask" aria-hidden="true">${tr("Need help?", "¿Ayuda?")}</span>
       </div>
     </section>
 
@@ -403,6 +407,7 @@ function render(): void {
   app.classList.toggle("calm", !firstPaint);
   firstPaint = false;
   restoreForm(formState);
+  refreshGuide();
 
   const isMoney = [true, true, true, false];
   [...totals.map(unitsToNumber), list.length].forEach((v, n) => {
@@ -971,3 +976,4 @@ else if (receiptId || auditPage) { /* nothing to watch */ }
 else void reconcileNow().then((r) => { if (r?.reconciled.length) void load(); });
 setTimeout(swimAcross, 900);
 setupInteractions();
+setupGuide();
