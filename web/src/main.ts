@@ -7,6 +7,7 @@ import "@fontsource/jetbrains-mono/latin-500.css";
 import "@fontsource/jetbrains-mono/latin-700.css";
 import "./style.css";
 import { axolotl, swimAcross } from "./axolotl";
+import { applyTheme, currentTheme, savedTheme, toggleTheme } from "./theme";
 import { guideSeen, offerGuide, refreshGuide, setupGuide } from "./guide";
 import { setupInteractions } from "./interactions";
 import { lang, locale, setLang, t, type Lang } from "./i18n";
@@ -111,6 +112,7 @@ document.querySelector<HTMLDivElement>("#root")!.innerHTML = `
   <header class="top">
     <a class="brand" href="./">${axolotl("mini")}<div><h1>Concilia</h1><small id="tagline"></small></div></a>
     <div class="lang"><button data-lang="en">EN</button><button data-lang="es">ES</button></div>
+    <button id="theme" class="theme-btn" type="button"></button>
     <button id="connect" class="btn primary"></button>
     <span id="hello" class="kicker hello" hidden></span>
   </header>
@@ -139,6 +141,11 @@ function paintShell(): void {
   $("#footMade")!.textContent = tr("Made with", "Hecho con");
   $("#footBy")!.textContent = tr("by", "por");
   document.querySelectorAll<HTMLButtonElement>("[data-lang]").forEach((b) => b.classList.toggle("on", b.dataset.lang === lang));
+  const th = $("#theme")!;
+  const light = currentTheme() === "light";
+  th.textContent = light ? "🌙" : "☀️";
+  th.title = light ? tr("Dark theme", "Tema oscuro") : tr("Light theme", "Tema claro");
+  th.setAttribute("aria-label", th.title);
   const c = $("#connect")!;
   c.textContent = wallet ? `✓ ${profile ? profile.name : short(wallet)}` : t("connect");
   c.title = wallet ? `${wallet}${profile ? ` · RFC ${profile.rfc}` : ""}` : "";
@@ -156,6 +163,11 @@ document.querySelectorAll<HTMLButtonElement>("[data-lang]").forEach((b) => {
     swimAcross();
   };
 });
+
+$("#theme")!.onclick = () => {
+  toggleTheme();
+  paintShell();
+};
 
 // ---------- Client emails ----------
 // Kept only in this browser, never on the blockchain: everything on-chain is public.
@@ -966,6 +978,7 @@ function renderAudit(): void {
 }
 
 // ---------- Start ----------
+applyTheme(savedTheme());
 setLang(lang);
 paintShell();
 void restoreWallet().then(() => { paintShell(); render(); void loadProfile(); });

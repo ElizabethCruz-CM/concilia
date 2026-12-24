@@ -4,6 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="theme-color" content="#0b0920" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      // Apply a saved light theme before the first paint (dark is the default).
+      try { if (localStorage.getItem("concilia-theme") === "light") document.documentElement.dataset.theme = "light"; } catch (e) {}
+    </script>
     <title>Concilia · Invoices that reconcile themselves</title>
   </head>
   <body>
